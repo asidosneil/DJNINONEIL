@@ -1,7 +1,24 @@
+const BUILD = "1.3.0";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 const decks = {};
+
+/* ================= verificación de build ================= */
+console.log("[Dj Nino Neil Pro] build cliente", BUILD);
+fetch("/api/version")
+  .then(r => r.json())
+  .then(v => {
+    const el = $("#build");
+    if (!el) return;
+    el.textContent = `build ${v.build}`;
+    if (v.version !== BUILD) {
+      el.classList.add("stale");
+      el.textContent = `build ${v.build} · servidor ${v.version}`;
+      console.warn("Servidor y cliente no coinciden:", v.version, BUILD);
+    }
+  })
+  .catch(() => {});
 
 /* ================= contexto y cadena maestra ================= */
 const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -439,7 +456,6 @@ function frame() {
 }
 requestAnimationFrame(frame);
 
-// vigilante: si el bucle se detiene por cualquier motivo, lo relanza
 setInterval(() => {
   if (document.hidden) return;
   looping = false;
@@ -449,7 +465,6 @@ setInterval(() => {
   });
 }, 2000);
 
-/* primer pintado inmediato */
 render();
 
 /* ================= carga ================= */
@@ -592,12 +607,14 @@ async function loadTrack(d, name) {
   }
   setProg(d.id, 100);
 
-  // pintado inmediato, sin esperar al siguiente frame
   drawWave(d);
   drawVinyl(d);
   const dEl = $(`#dur-${d.id}`);
   if (dEl) dEl.textContent = fmt(durationOf(d));
-  requestAnimationFrame(() => { drawWave(d); drawVinyl(d); });
+  requestAnimationFrame(() => {
+    drawWave(d);
+    drawVinyl(d);
+  });
 
   toast(`Deck ${d.id}: ${name}`);
 }
