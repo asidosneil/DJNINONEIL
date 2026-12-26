@@ -1,6 +1,5 @@
 """
 Dj Nino Neil Pro — backend v1.2.0
-v1.2: picos de waveform, metadata, borrado, límite de subida, DATA_DIR persistente.
 """
 from __future__ import annotations
 
@@ -33,7 +32,13 @@ AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".opus"}
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "80"))
 
 app = FastAPI(title=f"{APP_NAME} {APP_VERSION}")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/tracks", StaticFiles(directory=TRACKS_DIR), name="tracks")
 
@@ -131,8 +136,12 @@ def list_tracks():
     for f in sorted(TRACKS_DIR.iterdir()):
         if f.is_file() and f.suffix.lower() in AUDIO_EXTS:
             st = f.stat()
-            out.append({"name": f.name, "size": st.st_size,
-                        "mtime": int(st.st_mtime), "duration": _duration(f)})
+            out.append({
+                "name": f.name,
+                "size": st.st_size,
+                "mtime": int(st.st_mtime),
+                "duration": _duration(f),
+            })
     return {"tracks": out}
 
 
