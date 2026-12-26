@@ -6,8 +6,10 @@
 <title>Dj Nino Neil Pro 1.2 — Multitouch & MIDI</title>
 <link rel="stylesheet" href="/static/style.css" />
 </head>
-  <div id="unlock" class="unlock">TOCA PARA ACTIVAR EL AUDIO</div>
 <body>
+
+<div id="unlock" class="unlock">TOCA PARA ACTIVAR EL AUDIO</div>
+
 <header class="topbar">
   <div class="brand">DJ NINO NEIL <span>PRO</span></div>
   <span class="pill">v1.2.0</span>
@@ -24,8 +26,8 @@
 </header>
 
 <section class="routing">
-  <label>SALIDA DECK A <select id="sink-a" data-deck="A"><option value="">Predeterminada</option></select></label>
-  <label>SALIDA DECK B <select id="sink-b" data-deck="B"><option value="">Predeterminada</option></select></label>
+  <label>SALIDA DECK A <select id="sink-a"><option value="">Predeterminada</option></select></label>
+  <label>SALIDA DECK B <select id="sink-b"><option value="">Predeterminada</option></select></label>
   <label>ENTRADA AUX <select id="input-dev"><option value="">Sin entrada</option></select></label>
   <button id="btn-aux" class="btn">AUX OFF</button>
   <button id="btn-devices" class="btn">Refrescar dispositivos</button>
@@ -33,12 +35,14 @@
 </section>
 
 <main class="console">
+
   <section class="deck" data-deck="A">
     <div class="deck-header">
       <strong>DECK A</strong>
       <span class="track-title" id="title-a">Sin track</span>
       <button class="mute" data-mute="A">MUTE</button>
     </div>
+    <div class="diag" id="diag-a">—</div>
     <div class="load-row">
       <select class="track-select" data-deck="A"></select>
       <button class="btn load-btn" data-deck="A">Cargar</button>
@@ -48,7 +52,9 @@
     <canvas class="wave" id="wave-a" data-deck="A"></canvas>
     <div class="time-row"><span id="time-a">0:00</span><span id="dur-a">0:00</span></div>
     <div class="line"><i id="line-a"></i></div>
-    <div class="platter-wrap"><canvas class="platter" id="platter-a" width="400" height="400" data-midi-target="scratch_a"></canvas></div>
+    <div class="platter-wrap">
+      <canvas class="platter" id="platter-a" width="400" height="400" data-deck="A" data-midi-target="scratch_a"></canvas>
+    </div>
     <div class="transport">
       <button class="pad" data-action="play" data-deck="A">PLAY</button>
       <button class="pad momentary" data-action="cue" data-deck="A">CUE</button>
@@ -72,8 +78,9 @@
       <button class="btn active" id="mode-xfade">CROSSFADER</button>
       <button class="btn" id="mode-both">AMBOS DECKS</button>
     </div>
-    <label class="fader"><span class="row"><span>CROSSFADER</span><output id="out-cross">50%</output></span>
+    <label class="fader"><span class="row"><span>CROSSFADER</span><output id="out-crossfader">50%</output></span>
       <input id="crossfader" type="range" min="0" max="1" step="0.005" value="0.5" data-fmt="pct" data-midi-target="crossfader" /></label>
+
     <h3>EQ A</h3>
     <div class="eq-group" data-deck="A">
       <label class="fader"><span class="row"><span>HI</span><output id="out-eq_high_a">0%</output></span>
@@ -83,6 +90,7 @@
       <label class="fader"><span class="row"><span>LOW</span><output id="out-eq_low_a">0%</output></span>
         <input type="range" min="-24" max="12" step="0.5" value="0" data-fmt="bipolar" data-midi-target="eq_low_a" data-eq="low" data-deck="A" /></label>
     </div>
+
     <h3>EQ B</h3>
     <div class="eq-group" data-deck="B">
       <label class="fader"><span class="row"><span>HI</span><output id="out-eq_high_b">0%</output></span>
@@ -92,6 +100,10 @@
       <label class="fader"><span class="row"><span>LOW</span><output id="out-eq_low_b">0%</output></span>
         <input type="range" min="-24" max="12" step="0.5" value="0" data-fmt="bipolar" data-midi-target="eq_low_b" data-eq="low" data-deck="B" /></label>
     </div>
+
+    <h3>ESPECTRO</h3>
+    <canvas id="spectrum" class="spectrum" width="560" height="120"></canvas>
+
     <h3>MASTER</h3>
     <div class="vu"><i id="vu"></i></div>
     <label class="fader"><span class="row"><span>VOLUMEN</span><output id="out-master">75%</output></span>
@@ -107,6 +119,7 @@
       <span class="track-title" id="title-b">Sin track</span>
       <button class="mute" data-mute="B">MUTE</button>
     </div>
+    <div class="diag" id="diag-b">—</div>
     <div class="load-row">
       <select class="track-select" data-deck="B"></select>
       <button class="btn load-btn" data-deck="B">Cargar</button>
@@ -116,7 +129,9 @@
     <canvas class="wave" id="wave-b" data-deck="B"></canvas>
     <div class="time-row"><span id="time-b">0:00</span><span id="dur-b">0:00</span></div>
     <div class="line"><i id="line-b"></i></div>
-    <div class="platter-wrap"><canvas class="platter" id="platter-b" width="400" height="400" data-midi-target="scratch_b"></canvas></div>
+    <div class="platter-wrap">
+      <canvas class="platter" id="platter-b" width="400" height="400" data-deck="B" data-midi-target="scratch_b"></canvas>
+    </div>
     <div class="transport">
       <button class="pad" data-action="play" data-deck="B">PLAY</button>
       <button class="pad momentary" data-action="cue" data-deck="B">CUE</button>
@@ -133,6 +148,7 @@
         <input type="range" min="0" max="1" step="0.01" value="0" data-fmt="pct" data-midi-target="echo_b" data-control="echo" data-deck="B" /></label>
     </div>
   </section>
+
 </main>
 
 <section class="crate">
@@ -149,6 +165,7 @@
   <span><span class="kbd">←</span>/<span class="kbd">→</span> crossfader</span>
   <span><span class="kbd">R</span> grabar</span>
 </div>
+
 <div id="toasts"></div>
 <script type="module" src="/static/app.js"></script>
 </body>
