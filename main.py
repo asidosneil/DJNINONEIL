@@ -1,7 +1,6 @@
 """
-Dj Nino Neil Pro — backend v1.1.0
-Cambios v1.1: picos de waveform, metadata, borrado, límite de subida,
-DATA_DIR persistente, versión expuesta.
+Dj Nino Neil Pro — backend v1.2.0
+v1.2: picos de waveform, metadata, borrado, límite de subida, DATA_DIR persistente.
 """
 from __future__ import annotations
 
@@ -18,7 +17,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 APP_NAME = "Dj Nino Neil Pro"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", BASE_DIR))
@@ -34,13 +33,7 @@ AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".opus"}
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "80"))
 
 app = FastAPI(title=f"{APP_NAME} {APP_VERSION}")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/tracks", StaticFiles(directory=TRACKS_DIR), name="tracks")
 
@@ -65,7 +58,7 @@ def _preset_path(name: str) -> Path:
 
 def _duration(path: Path) -> float | None:
     try:
-        from mutagen import File as MFile  # opcional
+        from mutagen import File as MFile
         media = MFile(str(path))
         if media is not None and media.info is not None:
             return round(float(media.info.length), 3)
@@ -138,12 +131,8 @@ def list_tracks():
     for f in sorted(TRACKS_DIR.iterdir()):
         if f.is_file() and f.suffix.lower() in AUDIO_EXTS:
             st = f.stat()
-            out.append({
-                "name": f.name,
-                "size": st.st_size,
-                "mtime": int(st.st_mtime),
-                "duration": _duration(f),
-            })
+            out.append({"name": f.name, "size": st.st_size,
+                        "mtime": int(st.st_mtime), "duration": _duration(f)})
     return {"tracks": out}
 
 
@@ -180,7 +169,7 @@ def delete_track(name: str):
 
 
 @app.get("/api/tracks/{name}/peaks")
-def track_peaks(name: str, points: int = Query(900, ge=64, le=4000)):
+def track_peaks(name: str, points: int = Query(1200, ge=64, le=4000)):
     return {"peaks": _peaks(_track_path(name), points)}
 
 
