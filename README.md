@@ -1,4 +1,4 @@
-# Dj Nino Neil Pro 1.2
+# Dj Nino Neil Pro 1.3
 
 Consola de mezcla de dos decks en el navegador con Web Audio, Web MIDI y salida por tarjeta.
 
