@@ -1,5 +1,5 @@
 """
-Dj Nino Neil Pro — backend v1.2.0
+Dj Nino Neil Pro — backend v1.3.0
 """
 from __future__ import annotations
 
@@ -16,7 +16,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 APP_NAME = "Dj Nino Neil Pro"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
+BUILD = "2026-12-26.1"
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", BASE_DIR))
@@ -38,6 +39,18 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def no_cache(request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.startswith("/static/") or path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/tracks", StaticFiles(directory=TRACKS_DIR), name="tracks")
@@ -122,12 +135,12 @@ def index():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "app": APP_NAME, "version": APP_VERSION}
+    return {"status": "ok", "app": APP_NAME, "version": APP_VERSION, "build": BUILD}
 
 
 @app.get("/api/version")
 def version():
-    return {"app": APP_NAME, "version": APP_VERSION}
+    return {"app": APP_NAME, "version": APP_VERSION, "build": BUILD}
 
 
 @app.get("/api/tracks")
