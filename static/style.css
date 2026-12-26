@@ -33,6 +33,9 @@ body{
 .brand span{color:var(--a)}
 .pill{font-size:11px;font-weight:700;padding:3px 9px;border-radius:99px;
   background:#1e252d;color:var(--muted);border:1px solid var(--line)}
+.build{font-size:10px;font-weight:700;letter-spacing:.1em;color:#5c6b78;
+  font-variant-numeric:tabular-nums}
+.build.stale{color:var(--rec)}
 .chip{font-size:10px;font-weight:800;letter-spacing:.14em;padding:4px 10px;border-radius:99px;
   border:1px solid var(--line);background:#0d1116;color:var(--muted);white-space:nowrap}
 .chip.online{color:#ffcc4d;border-color:#5a4a12}
