@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Dj Nino Neil Pro — Multitouch & MIDI</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">DJ NINO NEIL <span>PRO</span></div>
+    <div class="controls-bar">
+      <button id="btn-midi-init" class="btn">Conectar MIDI</button>
+      <button id="btn-midi-learn" class="btn">MIDI Learn: OFF</button>
+      <input id="preset-name" type="text" value="default" placeholder="Nombre preset" />
+      <button id="btn-save-preset" class="btn">Guardar Preset</button>
+      <select id="preset-select"><option value="">Cargar preset...</option></select>
+      <button id="btn-refresh-audio" class="btn">Refrescar Audio</button>
+    </div>
+  </header>
+
+  <section class="audio-routing">
+    <label>Audio Deck A: <select id="sink-a"><option value="">Default</option></select></label>
+    <label>Audio Deck B: <select id="sink-b"><option value="">Default</option></select></label>
+    <span id="status-text" class="status">Listo</span>
+  </section>
+
+  <main class="console">
+    <section class="deck" data-deck="A">
+      <div class="deck-header">
+        <strong>DECK A</strong>
+        <span class="track-title" id="title-a">Sin track</span>
+      </div>
+      <div class="load-row">
+        <select class="track-select" data-deck="A"></select>
+        <button class="btn load-btn" data-deck="A">Cargar</button>
+        <label class="btn file-btn">Archivo<input type="file" accept="audio/*" class="file-input" data-deck="A" hidden /></label>
+      </div>
+      <div class="platter-wrap">
+        <canvas class="platter" id="platter-a" width="260" height="260" data-midi-target="scratch_a"></canvas>
+      </div>
+      <div class="transport">
+        <button class="pad" data-midi-target="play_a" data-action="play" data-deck="A">PLAY</button>
+        <button class="pad momentary" data-midi-target="cue_a" data-action="cue" data-deck="A">CUE</button>
+        <button class="pad" data-midi-target="sync_a" data-action="sync" data-deck="A">SYNC</button>
+      </div>
+      <div class="sliders">
+        <label>Gain <input type="range" min="0" max="1.5" step="0.01" value="1" data-midi-target="gain_a" data-control="gain" data-deck="A" /></label>
+        <label>Pitch <input type="range" min="0.5" max="1.5" step="0.005" value="1" data-midi-target="pitch_a" data-control="pitch" data-deck="A" /></label>
+      </div>
+    </section>
+
+    <section class="mixer">
+      <div class="eq-col">
+        <div class="eq-group" data-deck="A">
+          <span>EQ A</span>
+          <label>HI <input type="range" min="-24" max="12" step="0.5" value="0" data-midi-target="eq_high_a" data-eq="high" data-deck="A" /></label>
+          <label>MID <input type="range" min="-24" max="12" step="0.5" value="0" data-midi-target="eq_mid_a" data-eq="mid" data-deck="A" /></label>
+          <label>LOW <input type="range" min="-24" max="12" step="0.5" value="0" data-midi-target="eq_low_a" data-eq="low" data-deck="A" /></label>
+        </div>
+        <div class="eq-group" data-deck="B">
+          <span>EQ B</span>
+          <label>HI <input type="range" min="-24" max="12" step="0.5" value="0" data-midi-target="eq_high_b" data-eq="high" data-deck="B" /></label>
+          <label>MID <input type="range" min="-24" max="12" step="0.5" value="0" data-midi-target="eq_mid_b" data-eq="mid" data-deck="B" /></label>
+          <label>LOW <input type="range" min="-24" max="12" step="0.5" value="0" data-midi-target="eq_low_b" data-eq="low" data-deck="B" /></label>
+        </div>
+      </div>
+      <div class="crossfader-box">
+        <label>CROSSFADER</label>
+        <input id="crossfader" type="range" min="0" max="1" step="0.005" value="0.5" data-midi-target="crossfader" />
+      </div>
+    </section>
+
+    <section class="deck" data-deck="B">
+      <div class="deck-header">
+        <strong>DECK B</strong>
+        <span class="track-title" id="title-b">Sin track</span>
+      </div>
+      <div class="load-row">
+        <select class="track-select" data-deck="B"></select>
+        <button class="btn load-btn" data-deck="B">Cargar</button>
+        <label class="btn file-btn">Archivo<input type="file" accept="audio/*" class="file-input" data-deck="B" hidden /></label>
+      </div>
+      <div class="platter-wrap">
+        <canvas class="platter" id="platter-b" width="260" height="260" data-midi-target="scratch_b"></canvas>
+      </div>
+      <div class="transport">
+        <button class="pad" data-midi-target="play_b" data-action="play" data-deck="B">PLAY</button>
+        <button class="pad momentary" data-midi-target="cue_b" data-action="cue" data-deck="B">CUE</button>
+        <button class="pad" data-midi-target="sync_b" data-action="sync" data-deck="B">SYNC</button>
+      </div>
+      <div class="sliders">
+        <label>Gain <input type="range" min="0" max="1.5" step="0.01" value="1" data-midi-target="gain_b" data-control="gain" data-deck="B" /></label>
+        <label>Pitch <input type="range" min="0.5" max="1.5" step="0.005" value="1" data-midi-target="pitch_b" data-control="pitch" data-deck="B" /></label>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
