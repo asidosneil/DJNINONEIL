@@ -3,100 +3,148 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-<title>Dj Nino Neil Pro 1.1 — Multitouch & MIDI</title>
+<title>Dj Nino Neil Pro 1.2 — Multitouch & MIDI</title>
 <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
 <header class="topbar">
   <div class="brand">DJ NINO NEIL <span>PRO</span></div>
-  <span class="pill">v1.1.0</span>
+  <span class="pill">v1.2.0</span>
+  <span class="chip online" id="chip-mode">MODO ONLINE</span>
   <span class="led" id="led-state"></span>
   <div class="controls-bar">
-    <button id="btn-midi-init" class="btn">Conectar MIDI</button>
+    <button id="btn-midi-init" class="btn">Buscar MIDI</button>
     <button id="btn-midi-learn" class="btn">MIDI Learn: OFF</button>
-    <input id="preset-name" type="text" value="default" placeholder="Nombre preset" />
+    <input id="preset-name" type="text" value="default" placeholder="Preset" />
     <button id="btn-save-preset" class="btn">Guardar</button>
     <select id="preset-select"><option value="">Cargar preset...</option></select>
-    <button id="btn-del-preset" class="btn danger">Borrar preset</button>
-    <button id="btn-refresh-audio" class="btn">Refrescar</button>
+    <button id="btn-del-preset" class="btn danger">Borrar</button>
   </div>
 </header>
 
+<section class="routing">
+  <label>SALIDA DECK A <select id="sink-a" data-deck="A"><option value="">Predeterminada</option></select></label>
+  <label>SALIDA DECK B <select id="sink-b" data-deck="B"><option value="">Predeterminada</option></select></label>
+  <label>ENTRADA AUX <select id="input-dev"><option value="">Sin entrada</option></select></label>
+  <button id="btn-aux" class="btn">AUX OFF</button>
+  <button id="btn-devices" class="btn">Refrescar dispositivos</button>
+  <span>Activo: <span class="now" id="routing-now">Predeterminada / Predeterminada</span></span>
+</section>
+
 <main class="console">
   <section class="deck" data-deck="A">
-    <div class="deck-header"><strong>DECK A</strong><span class="track-title" id="title-a">Sin track</span></div>
+    <div class="deck-header">
+      <strong>DECK A</strong>
+      <span class="track-title" id="title-a">Sin track</span>
+      <button class="mute" data-mute="A">MUTE</button>
+    </div>
     <div class="load-row">
       <select class="track-select" data-deck="A"></select>
       <button class="btn load-btn" data-deck="A">Cargar</button>
       <label class="btn">Archivo<input type="file" accept="audio/*" class="file-input" data-deck="A" hidden /></label>
     </div>
+    <div class="prog" id="prog-a"><i></i></div>
     <canvas class="wave" id="wave-a" data-deck="A"></canvas>
     <div class="time-row"><span id="time-a">0:00</span><span id="dur-a">0:00</span></div>
-    <div class="platter-wrap"><canvas class="platter" id="platter-a" width="380" height="380" data-midi-target="scratch_a"></canvas></div>
+    <div class="line"><i id="line-a"></i></div>
+    <div class="platter-wrap"><canvas class="platter" id="platter-a" width="400" height="400" data-midi-target="scratch_a"></canvas></div>
     <div class="transport">
-      <button class="pad" data-midi-target="play_a" data-action="play" data-deck="A">PLAY</button>
-      <button class="pad momentary" data-midi-target="cue_a" data-action="cue" data-deck="A">CUE</button>
-      <button class="pad" data-midi-target="sync_a" data-action="sync" data-deck="A">SYNC</button>
+      <button class="pad" data-action="play" data-deck="A">PLAY</button>
+      <button class="pad momentary" data-action="cue" data-deck="A">CUE</button>
+      <button class="pad" data-action="sync" data-deck="A">SYNC</button>
     </div>
     <div class="sliders">
-      <label class="fader">GAIN <input type="range" min="0" max="1.5" step="0.01" value="1" data-midi-target="gain_a" data-control="gain" data-deck="A" /></label>
-      <label class="fader">PITCH <input type="range" min="0.5" max="1.5" step="0.005" value="1" data-midi-target="pitch_a" data-control="pitch" data-deck="A" /></label>
-      <label class="fader">FILTRO <input type="range" min="-1" max="1" step="0.01" value="0" data-midi-target="filter_a" data-control="filter" data-deck="A" /></label>
-      <label class="fader">ECO <input type="range" min="0" max="1" step="0.01" value="0" data-midi-target="echo_a" data-control="echo" data-deck="A" /></label>
+      <label class="fader"><span class="row"><span>GAIN</span><output id="out-gain_a">100%</output></span>
+        <input type="range" min="0" max="1.5" step="0.01" value="1" data-fmt="pct" data-midi-target="gain_a" data-control="gain" data-deck="A" /></label>
+      <label class="fader"><span class="row"><span>PITCH</span><output id="out-pitch_a">0%</output></span>
+        <input type="range" min="0.5" max="1.5" step="0.005" value="1" data-fmt="bipolar" data-center="1" data-midi-target="pitch_a" data-control="pitch" data-deck="A" /></label>
+      <label class="fader"><span class="row"><span>FILTRO</span><output id="out-filter_a">0%</output></span>
+        <input type="range" min="-1" max="1" step="0.01" value="0" data-fmt="bipolar" data-midi-target="filter_a" data-control="filter" data-deck="A" /></label>
+      <label class="fader"><span class="row"><span>ECO</span><output id="out-echo_a">0%</output></span>
+        <input type="range" min="0" max="1" step="0.01" value="0" data-fmt="pct" data-midi-target="echo_a" data-control="echo" data-deck="A" /></label>
     </div>
   </section>
 
   <section class="mixer">
     <h3>MEZCLA</h3>
-    <div class="cross">
-      <label class="fader">CROSSFADER <input id="crossfader" type="range" min="0" max="1" step="0.005" value="0.5" data-midi-target="crossfader" /></label>
+    <div class="mode-row">
+      <button class="btn active" id="mode-xfade">CROSSFADER</button>
+      <button class="btn" id="mode-both">AMBOS DECKS</button>
     </div>
+    <label class="fader"><span class="row"><span>CROSSFADER</span><output id="out-cross">50%</output></span>
+      <input id="crossfader" type="range" min="0" max="1" step="0.005" value="0.5" data-fmt="pct" data-midi-target="crossfader" /></label>
     <h3>EQ A</h3>
     <div class="eq-group" data-deck="A">
-      <label class="fader">HI <input type="range" min="-24" max="12" step="0.5" value="0" data-midi-target="eq_high_a" data-eq="high" data-deck="A" /></label>
-      <label class="fader">MID <input type="range" min="-24" max="12" step="0.5" value="0" data-midi-target="eq_mid_a" data-eq="mid" data-deck="A" /></label>
-      <label class="fader">LOW <input type="range" min="-24" max="12" step="0.5" value="0" data-midi-target="eq_low_a" data-eq="low" data-deck="A" /></label>
+      <label class="fader"><span class="row"><span>HI</span><output id="out-eq_high_a">0%</output></span>
+        <input type="range" min="-24" max="12" step="0.5" value="0" data-fmt="bipolar" data-midi-target="eq_high_a" data-eq="high" data-deck="A" /></label>
+      <label class="fader"><span class="row"><span>MID</span><output id="out-eq_mid_a">0%</output></span>
+        <input type="range" min="-24" max="12" step="0.5" value="0" data-fmt="bipolar" data-midi-target="eq_mid_a" data-eq="mid" data-deck="A" /></label>
+      <label class="fader"><span class="row"><span>LOW</span><output id="out-eq_low_a">0%</output></span>
+        <input type="range" min="-24" max="12" step="0.5" value="0" data-fmt="bipolar" data-midi-target="eq_low_a" data-eq="low" data-deck="A" /></label>
     </div>
     <h3>EQ B</h3>
     <div class="eq-group" data-deck="B">
-      <label class="fader">HI <input type="range" min="-24" max="12" step="0.5" value="0" data-midi-target="eq_high_b" data-eq="high" data-deck="B" /></label>
-      <label class="fader">MID <input type="range" min="-24" max="12" step="0.5" value="0" data-midi-target="eq_mid_b" data-eq="mid" data-deck="B" /></label>
-      <label class="fader">LOW <input type="range" min="-24" max="12" step="0.5" value="0" data-midi-target="eq_low_b" data-eq="low" data-deck="B" /></label>
+      <label class="fader"><span class="row"><span>HI</span><output id="out-eq_high_b">0%</output></span>
+        <input type="range" min="-24" max="12" step="0.5" value="0" data-fmt="bipolar" data-midi-target="eq_high_b" data-eq="high" data-deck="B" /></label>
+      <label class="fader"><span class="row"><span>MID</span><output id="out-eq_mid_b">0%</output></span>
+        <input type="range" min="-24" max="12" step="0.5" value="0" data-fmt="bipolar" data-midi-target="eq_mid_b" data-eq="mid" data-deck="B" /></label>
+      <label class="fader"><span class="row"><span>LOW</span><output id="out-eq_low_b">0%</output></span>
+        <input type="range" min="-24" max="12" step="0.5" value="0" data-fmt="bipolar" data-midi-target="eq_low_b" data-eq="low" data-deck="B" /></label>
     </div>
     <h3>MASTER</h3>
     <div class="vu"><i id="vu"></i></div>
-    <label class="fader">VOLUMEN <input id="master" type="range" min="0" max="1.2" step="0.01" value="0.9" data-midi-target="master" /></label>
-    <label class="fader">ECO TIME <input id="echo-time" type="range" min="0.08" max="0.9" step="0.01" value="0.32" data-midi-target="echo_time" /></label>
+    <label class="fader"><span class="row"><span>VOLUMEN</span><output id="out-master">75%</output></span>
+      <input id="master" type="range" min="0" max="1.2" step="0.01" value="0.9" data-fmt="pct" data-midi-target="master" /></label>
+    <label class="fader"><span class="row"><span>ECO TIME</span><output id="out-echo_time">32%</output></span>
+      <input id="echo-time" type="range" min="0.08" max="0.9" step="0.01" value="0.32" data-fmt="pct" data-midi-target="echo_time" /></label>
     <button id="btn-record" class="btn danger">● GRABAR SESIÓN</button>
   </section>
 
   <section class="deck" data-deck="B">
-    <div class="deck-header"><strong>DECK B</strong><span class="track-title" id="title-b">Sin track</span></div>
+    <div class="deck-header">
+      <strong>DECK B</strong>
+      <span class="track-title" id="title-b">Sin track</span>
+      <button class="mute" data-mute="B">MUTE</button>
+    </div>
     <div class="load-row">
       <select class="track-select" data-deck="B"></select>
       <button class="btn load-btn" data-deck="B">Cargar</button>
       <label class="btn">Archivo<input type="file" accept="audio/*" class="file-input" data-deck="B" hidden /></label>
     </div>
+    <div class="prog" id="prog-b"><i></i></div>
     <canvas class="wave" id="wave-b" data-deck="B"></canvas>
     <div class="time-row"><span id="time-b">0:00</span><span id="dur-b">0:00</span></div>
-    <div class="platter-wrap"><canvas class="platter" id="platter-b" width="380" height="380" data-midi-target="scratch_b"></canvas></div>
+    <div class="line"><i id="line-b"></i></div>
+    <div class="platter-wrap"><canvas class="platter" id="platter-b" width="400" height="400" data-midi-target="scratch_b"></canvas></div>
     <div class="transport">
-      <button class="pad" data-midi-target="play_b" data-action="play" data-deck="B">PLAY</button>
-      <button class="pad momentary" data-midi-target="cue_b" data-action="cue" data-deck="B">CUE</button>
-      <button class="pad" data-midi-target="sync_b" data-action="sync" data-deck="B">SYNC</button>
+      <button class="pad" data-action="play" data-deck="B">PLAY</button>
+      <button class="pad momentary" data-action="cue" data-deck="B">CUE</button>
+      <button class="pad" data-action="sync" data-deck="B">SYNC</button>
     </div>
     <div class="sliders">
-      <label class="fader">GAIN <input type="range" min="0" max="1.5" step="0.01" value="1" data-midi-target="gain_b" data-control="gain" data-deck="B" /></label>
-      <label class="fader">PITCH <input type="range" min="0.5" max="1.5" step="0.005" value="1" data-midi-target="pitch_b" data-control="pitch" data-deck="B" /></label>
-      <label class="fader">FILTRO <input type="range" min="-1" max="1" step="0.01" value="0" data-midi-target="filter_b" data-control="filter" data-deck="B" /></label>
-      <label class="fader">ECO <input type="range" min="0" max="1" step="0.01" value="0" data-midi-target="echo_b" data-control="echo" data-deck="B" /></label>
+      <label class="fader"><span class="row"><span>GAIN</span><output id="out-gain_b">100%</output></span>
+        <input type="range" min="0" max="1.5" step="0.01" value="1" data-fmt="pct" data-midi-target="gain_b" data-control="gain" data-deck="B" /></label>
+      <label class="fader"><span class="row"><span>PITCH</span><output id="out-pitch_b">0%</output></span>
+        <input type="range" min="0.5" max="1.5" step="0.005" value="1" data-fmt="bipolar" data-center="1" data-midi-target="pitch_b" data-control="pitch" data-deck="B" /></label>
+      <label class="fader"><span class="row"><span>FILTRO</span><output id="out-filter_b">0%</output></span>
+        <input type="range" min="-1" max="1" step="0.01" value="0" data-fmt="bipolar" data-midi-target="filter_b" data-control="filter" data-deck="B" /></label>
+      <label class="fader"><span class="row"><span>ECO</span><output id="out-echo_b">0%</output></span>
+        <input type="range" min="0" max="1" step="0.01" value="0" data-fmt="pct" data-midi-target="echo_b" data-control="echo" data-deck="B" /></label>
     </div>
   </section>
 </main>
 
+<section class="crate">
+  <div class="crate-head">
+    <h3>CAJA DE VINILOS</h3>
+    <button id="btn-refresh-crate" class="btn">Refrescar</button>
+  </div>
+  <div class="crate-grid" id="crate-grid"></div>
+</section>
+
 <div class="footer-bar">
-  <span><span class="kbd">Q</span>/<span class="kbd">P</span> PLAY A/B</span>
-  <span><span class="kbd">A</span>/<span class="kbd">L</span> CUE A/B</span>
+  <span><span class="kbd">Q</span>/<span class="kbd">P</span> PLAY-PAUSE</span>
+  <span><span class="kbd">A</span>/<span class="kbd">L</span> CUE</span>
   <span><span class="kbd">←</span>/<span class="kbd">→</span> crossfader</span>
   <span><span class="kbd">R</span> grabar</span>
 </div>
