@@ -108,6 +108,8 @@ function makeDeck(id) {
 makeDeck("A");
 makeDeck("B");
 
+const durationOf = d => d.buffer?.duration || d.srcEl?.duration || 0;
+
 const pos = d =>
   d.kind === "element"
     ? d.srcEl?.currentTime || 0
@@ -117,6 +119,7 @@ const pos = d =>
 
 const fmt = t => {
   t = Math.max(0, t || 0);
+  if (!isFinite(t)) t = 0;
   return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 };
 
@@ -171,6 +174,7 @@ async function refreshDevices() {
 
   ["sink-a", "sink-b"].forEach(id => {
     const sel = $("#" + id);
+    if (!sel) return;
     const cur = sel.value;
     sel.innerHTML = '<option value="">Predeterminada</option>';
     outs.forEach(d =>
@@ -180,19 +184,22 @@ async function refreshDevices() {
   });
 
   const inSel = $("#input-dev");
-  const curIn = inSel.value;
-  inSel.innerHTML = '<option value="">Sin entrada</option>';
-  ins.forEach(d =>
-    inSel.append(new Option(d.label || `Entrada ${d.deviceId.slice(0, 6)}`, d.deviceId))
-  );
-  inSel.value = curIn;
-
+  if (inSel) {
+    const curIn = inSel.value;
+    inSel.innerHTML = '<option value="">Sin entrada</option>';
+    ins.forEach(d =>
+      inSel.append(new Option(d.label || `Entrada ${d.deviceId.slice(0, 6)}`, d.deviceId))
+    );
+    inSel.value = curIn;
+  }
   updateRoutingText();
 }
 
 function updateRoutingText() {
-  const name = id => $("#" + id).selectedOptions[0]?.textContent || "Predeterminada";
-  $("#routing-now").textContent = `${name("sink-a")} / ${name("sink-b")}`;
+  const now = $("#routing-now");
+  if (!now) return;
+  const name = id => $("#" + id)?.selectedOptions[0]?.textContent || "Predeterminada";
+  now.textContent = `${name("sink-a")} / ${name("sink-b")}`;
 }
 
 async function applySink(deckId, deviceId) {
@@ -208,8 +215,8 @@ async function applySink(deckId, deviceId) {
   updateRoutingText();
 }
 
-$("#sink-a").addEventListener("change", e => applySink("A", e.target.value));
-$("#sink-b").addEventListener("change", e => applySink("B", e.target.value));
+$("#sink-a")?.addEventListener("change", e => applySink("A", e.target.value));
+$("#sink-b")?.addEventListener("change", e => applySink("B", e.target.value));
 
 async function setAux() {
   if (auxSource) {
@@ -220,7 +227,7 @@ async function setAux() {
     auxStream.getTracks().forEach(t => t.stop());
     auxStream = null;
   }
-  const id = $("#input-dev").value;
+  const id = $("#input-dev")?.value;
   if (!auxOn || !id) return;
   try {
     auxStream = await navigator.mediaDevices.getUserMedia({
@@ -238,34 +245,34 @@ async function setAux() {
   }
 }
 
-$("#btn-aux").addEventListener("click", e => {
+$("#btn-aux")?.addEventListener("click", e => {
   auxOn = !auxOn;
   e.target.textContent = auxOn ? "AUX ON" : "AUX OFF";
   e.target.classList.toggle("active", auxOn);
   setAux();
 });
-$("#input-dev").addEventListener("change", setAux);
-$("#btn-devices").addEventListener("click", async () => {
+$("#input-dev")?.addEventListener("change", setAux);
+$("#btn-devices")?.addEventListener("click", async () => {
   try { await navigator.mediaDevices.getUserMedia({ audio: true }); } catch {}
   refreshDevices();
 });
 
 /* ================= mezcla ================= */
 function applyCross() {
-  const x = +$("#crossfader").value;
+  const x = +($("#crossfader")?.value ?? 0.5);
   const a = crossMode === "both" ? 1 : Math.cos((x * Math.PI) / 2);
   const b = crossMode === "both" ? 1 : Math.sin((x * Math.PI) / 2);
   decks.A.nodes.cross.gain.value = decks.A.muted ? 0 : a;
   decks.B.nodes.cross.gain.value = decks.B.muted ? 0 : b;
 }
-$("#crossfader").addEventListener("input", applyCross);
-$("#mode-xfade").addEventListener("click", () => {
+$("#crossfader")?.addEventListener("input", applyCross);
+$("#mode-xfade")?.addEventListener("click", () => {
   crossMode = "xfade";
   $("#mode-xfade").classList.add("active");
   $("#mode-both").classList.remove("active");
   applyCross();
 });
-$("#mode-both").addEventListener("click", () => {
+$("#mode-both")?.addEventListener("click", () => {
   crossMode = "both";
   $("#mode-both").classList.add("active");
   $("#mode-xfade").classList.remove("active");
@@ -282,12 +289,12 @@ $$(".mute").forEach(btn =>
   })
 );
 
-$("#master").addEventListener("input", e => {
+$("#master")?.addEventListener("input", e => {
   master.gain.value = +e.target.value;
 });
 master.gain.value = 0.9;
 
-$("#echo-time").addEventListener("input", e => {
+$("#echo-time")?.addEventListener("input", e => {
   echoDelay.delayTime.value = +e.target.value;
 });
 echoDelay.delayTime.value = 0.32;
@@ -304,6 +311,9 @@ function computePeaks(buffer, n = 1200) {
     for (let j = i * step; j < end; j++) m = Math.max(m, Math.abs(ch[j]));
     out[i] = m;
   }
+  let max = 0;
+  for (const v of out) if (v > max) max = v;
+  if (max > 0) for (let i = 0; i < out.length; i++) out[i] /= max;
   return out;
 }
 
@@ -311,21 +321,21 @@ function drawWave(d) {
   const cv = $(`#wave-${d.id}`);
   if (!cv) return;
   const dpr = window.devicePixelRatio || 1;
-  const w = cv.clientWidth;
-  const h = cv.clientHeight;
+  const w = cv.clientWidth || cv.width;
+  const h = cv.clientHeight || cv.height;
   if (!w || !h) return;
-  cv.width = w * dpr;
-  cv.height = h * dpr;
+  cv.width = Math.round(w * dpr);
+  cv.height = Math.round(h * dpr);
   const g = cv.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
 
   const accent = d.id === "A" ? "#ff8a3d" : "#38d6ff";
-  const dur = d.buffer?.duration || d.srcEl?.duration || 0;
-  const prog = dur && isFinite(dur) ? Math.min(1, pos(d) / dur) : 0;
+  const dur = durationOf(d);
+  const prog = dur ? Math.min(1, pos(d) / dur) : 0;
 
-  if (!d.peaks) {
-    g.fillStyle = "#1c232b";
+  if (!d.peaks || !d.peaks.length) {
+    g.fillStyle = "#243040";
     g.fillRect(0, h / 2 - 1, w, 2);
     return;
   }
@@ -333,8 +343,8 @@ function drawWave(d) {
   const step = d.peaks.length / w;
   for (let x = 0; x < w; x++) {
     const p = d.peaks[Math.floor(x * step)] || 0;
-    const amp = Math.max(1, p * (h / 2 - 3));
-    g.fillStyle = x / w <= prog ? accent : "#2b3540";
+    const amp = Math.max(1.5, p * (h / 2 - 3));
+    g.fillStyle = x / w <= prog ? accent : "#33414f";
     g.fillRect(x, mid - amp, 1, amp * 2);
   }
   g.fillStyle = "#ffffff";
@@ -350,16 +360,16 @@ function drawVinyl(d) {
   g.clearRect(0, 0, cv.width, cv.height);
 
   const grad = g.createRadialGradient(c, c, R * 0.15, c, c, R);
-  grad.addColorStop(0, "#1c232a");
-  grad.addColorStop(1, "#0a0d11");
+  grad.addColorStop(0, "#242c35");
+  grad.addColorStop(1, "#0c1014");
   g.fillStyle = grad;
   g.beginPath();
   g.arc(c, c, R, 0, Math.PI * 2);
   g.fill();
 
-  g.strokeStyle = "#20272f";
-  g.lineWidth = 1;
-  for (let r = R * 0.28; r < R * 0.96; r += 5) {
+  g.strokeStyle = "#2f3944";
+  g.lineWidth = 1.4;
+  for (let r = R * 0.3; r < R * 0.97; r += 5) {
     g.beginPath();
     g.arc(c, c, r, 0, Math.PI * 2);
     g.stroke();
@@ -371,20 +381,26 @@ function drawVinyl(d) {
   const accent = d.id === "A" ? "#ff8a3d" : "#38d6ff";
   g.fillStyle = accent;
   g.beginPath();
-  g.arc(0, 0, R * 0.24, 0, Math.PI * 2);
+  g.arc(0, 0, R * 0.26, 0, Math.PI * 2);
   g.fill();
   g.fillStyle = "#05070a";
   g.beginPath();
-  g.arc(0, 0, R * 0.035, 0, Math.PI * 2);
+  g.arc(0, 0, R * 0.04, 0, Math.PI * 2);
   g.fill();
   g.strokeStyle = "#05070a";
-  g.lineWidth = 4;
+  g.lineWidth = 5;
   g.beginPath();
-  g.moveTo(0, -R * 0.26);
-  g.lineTo(0, -R * 0.86);
+  g.moveTo(0, -R * 0.28);
+  g.lineTo(0, -R * 0.9);
   g.stroke();
   g.restore();
 
+  if (!d.buffer && !d.srcEl) {
+    g.fillStyle = "rgba(255,255,255,.28)";
+    g.font = "bold 15px Inter, sans-serif";
+    g.textAlign = "center";
+    g.fillText("SIN TRACK", c, c + 4);
+  }
   if (d.muted) {
     g.fillStyle = "rgba(255,77,94,.26)";
     g.beginPath();
@@ -393,34 +409,55 @@ function drawVinyl(d) {
   }
 }
 
-let lastFrame = performance.now();
-function frame() {
-  const now = performance.now();
-  const dt = Math.min(0.05, (now - lastFrame) / 1000);
-  lastFrame = now;
-
+function render() {
   for (const d of Object.values(decks)) {
-    const dur = d.buffer?.duration || d.srcEl?.duration || 0;
+    const dur = durationOf(d);
     const p = Math.min(pos(d), dur || 0);
     if (d.playing && dur && p >= dur - 0.03) stopDeck(d);
-    if (d.playing) d.angle += d.rate * dt * 4.2;
+    if (d.playing) d.angle += d.rate * 0.016 * 4.2;
 
-    $(`#time-${d.id}`).textContent = fmt(p);
-    $(`#dur-${d.id}`).textContent = fmt(dur);
-    $(`#line-${d.id}`).style.width = `${dur ? (p / dur) * 100 : 0}%`;
+    const tEl = $(`#time-${d.id}`);
+    const dEl = $(`#dur-${d.id}`);
+    const lEl = $(`#line-${d.id}`);
+    if (tEl) tEl.textContent = fmt(p);
+    if (dEl) dEl.textContent = fmt(dur);
+    if (lEl) lEl.style.width = `${dur ? (p / dur) * 100 : 0}%`;
+
     drawWave(d);
     drawVinyl(d);
   }
-  requestAnimationFrame(frame);
+}
+
+let looping = true;
+function frame() {
+  try {
+    render();
+  } catch (err) {
+    console.error("frame", err);
+  }
+  if (looping) requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// vigilante: si el bucle se detiene por cualquier motivo, lo relanza
+setInterval(() => {
+  if (document.hidden) return;
+  looping = false;
+  requestAnimationFrame(() => {
+    looping = true;
+    frame();
+  });
+}, 2000);
+
+/* primer pintado inmediato */
+render();
 
 /* ================= carga ================= */
 function setProg(id, pct) {
   const box = $(`#prog-${id}`);
   if (!box) return;
   box.classList.add("show");
-  box.firstElementChild.style.width = `${pct}%`;
+  if (box.firstElementChild) box.firstElementChild.style.width = `${pct}%`;
   if (pct >= 100) setTimeout(() => box.classList.remove("show"), 900);
 }
 
@@ -429,7 +466,7 @@ function resetDeck(d) {
   if (d.srcEl) {
     try { d.srcEl.pause(); } catch {}
     d.srcEl.removeAttribute("src");
-    d.srcEl.load();
+    try { d.srcEl.load(); } catch {}
   }
   if (d.elNode) {
     try { d.elNode.disconnect(); } catch {}
@@ -443,6 +480,12 @@ function resetDeck(d) {
   d.kind = "buffer";
   d.startOffset = 0;
   d.angle = 0;
+  const tEl = $(`#time-${d.id}`);
+  const dEl = $(`#dur-${d.id}`);
+  const lEl = $(`#line-${d.id}`);
+  if (tEl) tEl.textContent = "0:00";
+  if (dEl) dEl.textContent = "0:00";
+  if (lEl) lEl.style.width = "0%";
 }
 
 function uploadFile(deckId, file) {
@@ -484,6 +527,8 @@ $$(".file-input").forEach(inp =>
 
 async function loadTrack(d, name) {
   resetDeck(d);
+  const title = $(`#title-${d.id}`);
+  if (title) title.textContent = name;
   diag(d.id, `Abriendo ${name}…`);
   setProg(d.id, 10);
 
@@ -527,7 +572,7 @@ async function loadTrack(d, name) {
       d.kind = "element";
       d.elNode = ctx.createMediaElementSource(el);
       d.elNode.connect(d.nodes.input);
-      d.peaks = new Float32Array(600).fill(0.3);
+      d.peaks = new Float32Array(600).fill(0.32);
       diag(d.id, `${name} · modo compatible`);
     } catch {
       diag(d.id, "El navegador no puede reproducir este archivo", true);
@@ -539,7 +584,6 @@ async function loadTrack(d, name) {
 
   d.startOffset = 0;
   d.angle = 0;
-  $(`#title-${d.id}`).textContent = name;
   if (d.kind === "buffer") {
     diag(
       d.id,
@@ -547,6 +591,14 @@ async function loadTrack(d, name) {
     );
   }
   setProg(d.id, 100);
+
+  // pintado inmediato, sin esperar al siguiente frame
+  drawWave(d);
+  drawVinyl(d);
+  const dEl = $(`#dur-${d.id}`);
+  if (dEl) dEl.textContent = fmt(durationOf(d));
+  requestAnimationFrame(() => { drawWave(d); drawVinyl(d); });
+
   toast(`Deck ${d.id}: ${name}`);
 }
 
@@ -562,6 +614,7 @@ async function refreshLibrary() {
   });
 
   const grid = $("#crate-grid");
+  if (!grid) return;
   grid.innerHTML = "";
   if (!tracks.length) {
     grid.innerHTML = '<span style="font-size:11px;color:#78848f">Caja vacía</span>';
@@ -583,10 +636,10 @@ async function refreshLibrary() {
 $$(".load-btn").forEach(btn =>
   btn.addEventListener("click", () => {
     const sel = $(`.track-select[data-deck="${btn.dataset.deck}"]`);
-    if (sel.value) loadTrack(decks[btn.dataset.deck], sel.value);
+    if (sel?.value) loadTrack(decks[btn.dataset.deck], sel.value);
   })
 );
-$("#btn-refresh-crate").addEventListener("click", refreshLibrary);
+$("#btn-refresh-crate")?.addEventListener("click", refreshLibrary);
 
 /* ================= transporte ================= */
 async function startDeck(d) {
@@ -616,16 +669,18 @@ async function startDeck(d) {
   }
   d.playing = true;
   const btn = $(`[data-action="play"][data-deck="${d.id}"]`);
-  btn.textContent = "PAUSE";
-  btn.classList.add("armed");
-  $("#led-state").classList.add("on");
+  if (btn) {
+    btn.textContent = "PAUSE";
+    btn.classList.add("armed");
+  }
+  $("#led-state")?.classList.add("on");
 }
 
 function stopDeck(d) {
   if (d.kind === "element" && d.srcEl) {
-    d.srcEl.pause();
+    try { d.srcEl.pause(); } catch {}
   } else if (d.source) {
-    d.startOffset = Math.min(pos(d), d.buffer?.duration || 0);
+    d.startOffset = Math.min(pos(d), durationOf(d));
     try { d.source.onended = null; } catch {}
     try { d.source.stop(); } catch {}
     d.source = null;
@@ -643,10 +698,13 @@ function toggleDeck(d) {
 }
 
 function seekTo(d, t) {
+  const dur = durationOf(d);
+  if (!dur) return;
+  const target = Math.max(0, Math.min(t, dur - 0.02));
   if (d.kind === "element" && d.srcEl) {
-    d.srcEl.currentTime = Math.max(0, t);
+    d.srcEl.currentTime = target;
   } else {
-    d.startOffset = Math.max(0, Math.min(t, (d.buffer?.duration || 0) - 0.02));
+    d.startOffset = target;
     if (d.playing) {
       stopDeck(d);
       startDeck(d);
@@ -660,23 +718,35 @@ function cueDeck(d) {
   seekTo(d, 0);
 }
 
+function jumpDeck(d, secs) {
+  if (!d.buffer && !d.srcEl) return;
+  seekTo(d, pos(d) + secs);
+  drawWave(d);
+}
+
 $$(".pad").forEach(pad => {
   const d = () => decks[pad.dataset.deck];
-  if (pad.dataset.action === "play") pad.addEventListener("click", () => toggleDeck(d()));
-  if (pad.dataset.action === "cue") pad.addEventListener("pointerdown", () => cueDeck(d()));
-  if (pad.dataset.action === "sync") {
+  const act = pad.dataset.action;
+  if (act === "play") pad.addEventListener("click", () => toggleDeck(d()));
+  if (act === "cue") pad.addEventListener("pointerdown", () => cueDeck(d()));
+  if (act === "stop") pad.addEventListener("click", () => cueDeck(d()));
+  if (act === "back") pad.addEventListener("click", () => jumpDeck(d(), -10));
+  if (act === "fwd") pad.addEventListener("click", () => jumpDeck(d(), 10));
+  if (act === "sync") {
     pad.addEventListener("click", () => {
       const other = pad.dataset.deck === "A" ? decks.B : decks.A;
-      const a = d().buffer?.duration || d().srcEl?.duration;
-      const b = other.buffer?.duration || other.srcEl?.duration;
+      const a = durationOf(d());
+      const b = durationOf(other);
       if (!a || !b || !other.playing) {
         toast("Necesitas el otro deck sonando");
         return;
       }
       d().rate = a / b;
       const pitch = $(`input[data-control="pitch"][data-deck="${d().id}"]`);
-      pitch.value = Math.min(1.5, Math.max(0.5, d().rate));
-      paint(pitch);
+      if (pitch) {
+        pitch.value = Math.min(1.5, Math.max(0.5, d().rate));
+        paint(pitch);
+      }
       if (d().source) d().source.playbackRate.value = d().rate;
       if (d().srcEl) d().srcEl.playbackRate = d().rate;
       toast(`Deck ${d().id} sincronizado al ${Math.round(d().rate * 100)}%`);
@@ -788,7 +858,7 @@ $$(".wave").forEach(cv => {
 
   const seek = e => {
     const deck = d();
-    const dur = deck.buffer?.duration || deck.srcEl?.duration;
+    const dur = durationOf(deck);
     if (!dur) return;
     const r = cv.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
@@ -817,39 +887,46 @@ $$(".wave").forEach(cv => {
 /* ================= VU y espectro ================= */
 const timeData = new Uint8Array(analyser.fftSize);
 (function vu() {
-  analyser.getByteTimeDomainData(timeData);
-  let peak = 0;
-  for (const v of timeData) peak = Math.max(peak, Math.abs(v - 128) / 128);
-  $("#vu").style.width = `${Math.min(100, peak * 130)}%`;
+  try {
+    analyser.getByteTimeDomainData(timeData);
+    let peak = 0;
+    for (const v of timeData) peak = Math.max(peak, Math.abs(v - 128) / 128);
+    const el = $("#vu");
+    if (el) el.style.width = `${Math.min(100, peak * 130)}%`;
+  } catch {}
   requestAnimationFrame(vu);
 })();
 
 const specData = new Uint8Array(specAnalyser.frequencyBinCount);
 const specCv = $("#spectrum");
-const specG = specCv.getContext("2d");
+const specG = specCv?.getContext("2d");
 const BARS = 48;
 const peaksHold = new Float32Array(BARS);
 
 (function spectrum() {
-  specAnalyser.getByteFrequencyData(specData);
-  const w = specCv.width;
-  const h = specCv.height;
-  specG.clearRect(0, 0, w, h);
+  if (specG) {
+    try {
+      specAnalyser.getByteFrequencyData(specData);
+      const w = specCv.width;
+      const h = specCv.height;
+      specG.clearRect(0, 0, w, h);
 
-  const grad = specG.createLinearGradient(0, h, 0, 0);
-  grad.addColorStop(0, "#ff8a3d");
-  grad.addColorStop(0.55, "#ffcc4d");
-  grad.addColorStop(1, "#38d6ff");
-  const barW = w / BARS;
+      const grad = specG.createLinearGradient(0, h, 0, 0);
+      grad.addColorStop(0, "#ff8a3d");
+      grad.addColorStop(0.55, "#ffcc4d");
+      grad.addColorStop(1, "#38d6ff");
+      const barW = w / BARS;
 
-  for (let i = 0; i < BARS; i++) {
-    const idx = Math.floor(Math.pow(i / BARS, 1.75) * (specData.length * 0.72));
-    const val = (specData[idx] / 255) * h;
-    peaksHold[i] = Math.max(peaksHold[i] - h * 0.012, val);
-    specG.fillStyle = grad;
-    specG.fillRect(i * barW + 1, h - val, barW - 2, val);
-    specG.fillStyle = "rgba(255,255,255,.65)";
-    specG.fillRect(i * barW + 1, h - peaksHold[i] - 2, barW - 2, 2);
+      for (let i = 0; i < BARS; i++) {
+        const idx = Math.floor(Math.pow(i / BARS, 1.75) * (specData.length * 0.72));
+        const val = (specData[idx] / 255) * h;
+        peaksHold[i] = Math.max(peaksHold[i] - h * 0.012, val);
+        specG.fillStyle = grad;
+        specG.fillRect(i * barW + 1, h - val, barW - 2, val);
+        specG.fillStyle = "rgba(255,255,255,.65)";
+        specG.fillRect(i * barW + 1, h - peaksHold[i] - 2, barW - 2, 2);
+      }
+    } catch {}
   }
   requestAnimationFrame(spectrum);
 })();
@@ -857,7 +934,7 @@ const peaksHold = new Float32Array(BARS);
 /* ================= grabación ================= */
 let recorder = null;
 let chunks = [];
-$("#btn-record").addEventListener("click", () => {
+$("#btn-record")?.addEventListener("click", () => {
   if (recorder) {
     recorder.stop();
     return;
@@ -875,13 +952,13 @@ $("#btn-record").addEventListener("click", () => {
     a.download = `sesion-${Date.now()}.webm`;
     a.click();
     recorder = null;
-    $("#btn-record").classList.remove("active");
-    $("#led-state").classList.remove("rec");
+    $("#btn-record")?.classList.remove("active");
+    $("#led-state")?.classList.remove("rec");
     toast("Sesión guardada");
   };
   recorder.start();
-  $("#btn-record").classList.add("active");
-  $("#led-state").classList.add("rec");
+  $("#btn-record")?.classList.add("active");
+  $("#led-state")?.classList.add("rec");
   toast("Grabando sesión...");
 });
 
@@ -891,12 +968,13 @@ const MAPPABLE = $$("[data-midi-target]");
 async function refreshPresets() {
   const { presets } = await (await fetch("/api/presets")).json();
   const sel = $("#preset-select");
+  if (!sel) return;
   sel.innerHTML = '<option value="">Cargar preset...</option>';
   presets.forEach(p => sel.append(new Option(p, p)));
 }
 
-$("#btn-save-preset").addEventListener("click", async () => {
-  const name = $("#preset-name").value.trim() || "default";
+$("#btn-save-preset")?.addEventListener("click", async () => {
+  const name = $("#preset-name")?.value.trim() || "default";
   const map = {};
   MAPPABLE.forEach(el => {
     map[el.dataset.midiTarget] = el.type === "range" ? +el.value : true;
@@ -910,7 +988,7 @@ $("#btn-save-preset").addEventListener("click", async () => {
   toast(`Preset "${name}" guardado`);
 });
 
-$("#preset-select").addEventListener("change", async e => {
+$("#preset-select")?.addEventListener("change", async e => {
   if (!e.target.value) return;
   const data = await (await fetch(`/api/presets/${encodeURIComponent(e.target.value)}`)).json();
   Object.entries(data.mapping || {}).forEach(([t, v]) => {
@@ -924,8 +1002,8 @@ $("#preset-select").addEventListener("change", async e => {
   toast(`Preset "${e.target.value}" cargado`);
 });
 
-$("#btn-del-preset").addEventListener("click", async () => {
-  const name = $("#preset-select").value;
+$("#btn-del-preset")?.addEventListener("click", async () => {
+  const name = $("#preset-select")?.value;
   if (!name) {
     toast("Elige un preset");
     return;
@@ -942,6 +1020,7 @@ const midiMap = {};
 
 function setModeChip(label, isMixer) {
   const chip = $("#chip-mode");
+  if (!chip) return;
   chip.textContent = label;
   chip.classList.toggle("mixer", isMixer);
   chip.classList.toggle("online", !isMixer);
@@ -965,8 +1044,8 @@ async function initMidi() {
   }
 }
 
-$("#btn-midi-init").addEventListener("click", initMidi);
-$("#btn-midi-learn").addEventListener("click", e => {
+$("#btn-midi-init")?.addEventListener("click", initMidi);
+$("#btn-midi-learn")?.addEventListener("click", e => {
   midiLearn = !midiLearn;
   e.target.textContent = `MIDI Learn: ${midiLearn ? "ON" : "OFF"}`;
   e.target.classList.toggle("active", midiLearn);
@@ -1005,11 +1084,15 @@ addEventListener("keydown", e => {
   const k = e.key.toLowerCase();
   if (k === "q") toggleDeck(decks.A);
   if (k === "p") toggleDeck(decks.B);
+  if (k === "s") cueDeck(decks.A);
   if (k === "a") cueDeck(decks.A);
   if (k === "l") cueDeck(decks.B);
-  if (k === "r") $("#btn-record").click();
+  if (k === "j") jumpDeck(decks.A, -10);
+  if (k === "k") jumpDeck(decks.A, 10);
+  if (k === "r") $("#btn-record")?.click();
   if (k === "arrowleft" || k === "arrowright") {
     const cf = $("#crossfader");
+    if (!cf) return;
     cf.value = Math.min(1, Math.max(0, +cf.value + (k === "arrowleft" ? -0.03 : 0.03)));
     cf.dispatchEvent(new Event("input"));
     paint(cf);
