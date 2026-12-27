@@ -1,13 +1,17 @@
 """
-Dj Nino Neil Pro — backend v1.3.0
+Dj Nino Neil Pro — backend v1.4.0
 """
 from __future__ import annotations
 
 import array
+import hashlib
 import json
+import math
 import os
+import random
 import shutil
 import subprocess
+import wave as wavelib
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
@@ -16,8 +20,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 APP_NAME = "Dj Nino Neil Pro"
-APP_VERSION = "1.3.0"
-BUILD = "2026-12-26.1"
+APP_VERSION = "1.4.0"
+BUILD = "2026-12-27.1"
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", BASE_DIR))
@@ -74,37 +78,40 @@ def _preset_path(name: str) -> Path:
     return PRESETS_DIR / f"{safe}.json"
 
 
-def _duration(path: Path) -> float | None:
-    try:
-        from mutagen import File as MFile
-        media = MFile(str(path))
-        if media is not None and media.info is not None:
-            return round(float(media.info.length), 3)
-    except Exception:
-        pass
-    if shutil.which("ffprobe"):
-        try:
-            out = subprocess.run(
-                ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
-                 "-of", "default=nw=1:nk=1", str(path)],
-                capture_output=True, text=True, timeout=25,
-            )
-            return round(float(out.stdout.strip()), 3)
-        except Exception:
-            pass
-    return None
+def _wav_peaks(path: Path, points: int) -> list[float]:
+    with wavelib.open(str(path), "rb") as w:
+        channels = w.getnchannels()
+        width = w.getsampwidth()
+        frames = w.getnframes()
+        if width not in (1, 2, 4) or frames < 2:
+            raise ValueError("wav no soportado")
+        step = max(1, frames // points)
+        peaks: list[float] = []
+        for i in range(points):
+            w.setpos(min(frames - 1, i * step))
+            raw = w.readframes(min(step, 8192))
+            if not raw:
+                break
+            if width == 1:
+                vals = [abs(b - 128) for b in raw[::channels]]
+                peak = max(vals) / 128 if vals else 0.0
+            elif width == 2:
+                arr = array.array("h")
+                arr.frombytes(raw[: len(raw) // 2 * 2])
+                peak = max((abs(v) for v in arr[::channels]), default=0) / 32768
+            else:
+                arr = array.array("i")
+                arr.frombytes(raw[: len(raw) // 4 * 4])
+                peak = max((abs(v) for v in arr[::channels]), default=0) / 2147483648
+            peaks.append(round(min(1.0, peak), 4))
+        if not peaks:
+            raise ValueError("wav vacío")
+        return peaks
 
 
-def _peaks(path: Path, points: int) -> list[float]:
-    points = max(64, min(points, 4000))
-    cache = CACHE_DIR / f"{path.name}.{points}.json"
-    if cache.is_file():
-        try:
-            return json.loads(cache.read_text(encoding="utf-8"))
-        except Exception:
-            cache.unlink(missing_ok=True)
+def _ffmpeg_peaks(path: Path, points: int) -> list[float]:
     if not shutil.which("ffmpeg"):
-        raise HTTPException(501, "ffmpeg no disponible en el servidor")
+        raise RuntimeError("sin ffmpeg")
     proc = subprocess.run(
         ["ffmpeg", "-v", "quiet", "-i", str(path), "-ac", "1", "-ar", "8000",
          "-f", "f32le", "-"],
@@ -116,16 +123,72 @@ def _peaks(path: Path, points: int) -> list[float]:
     samples.frombytes(raw)
     total = len(samples)
     if total == 0:
-        raise HTTPException(422, "No se pudo decodificar el audio")
+        raise ValueError("decode vacío")
     step = max(1, total // points)
     peaks: list[float] = []
     for start in range(0, total, step):
         block = samples[start:start + step]
-        peaks.append(round(max((abs(v) for v in block), default=0.0), 4))
+        peaks.append(round(min(1.0, max((abs(v) for v in block), default=0.0)), 4))
         if len(peaks) >= points:
             break
-    cache.write_text(json.dumps(peaks), encoding="utf-8")
     return peaks
+
+
+def _synthetic_peaks(name: str, points: int) -> list[float]:
+    seed = int(hashlib.md5(name.encode("utf-8")).hexdigest()[:8], 16)
+    rnd = random.Random(seed)
+    out: list[float] = []
+    for i in range(points):
+        env = 0.5 + 0.5 * abs(math.sin(i / max(1, points / 64) * math.pi))
+        out.append(round(min(1.0, env * rnd.uniform(0.45, 1.0)), 4))
+    return out
+
+
+def _peaks(path: Path, points: int) -> tuple[list[float], str]:
+    points = max(64, min(points, 4000))
+    cache = CACHE_DIR / f"{path.name}.{points}.json"
+    if cache.is_file():
+        try:
+            return json.loads(cache.read_text(encoding="utf-8")), "cache"
+        except Exception:
+            cache.unlink(missing_ok=True)
+
+    for source, fn in (("ffmpeg", _ffmpeg_peaks), ("wav", _wav_peaks)):
+        try:
+            peaks = fn(path, points)
+            cache.write_text(json.dumps(peaks), encoding="utf-8")
+            return peaks, source
+        except Exception:
+            continue
+
+    return _synthetic_peaks(path.name, points), "synthetic"
+
+
+def _duration(path: Path) -> float | None:
+    try:
+        from mutagen import File as MFile
+        media = MFile(str(path))
+        if media is not None and media.info is not None:
+            return round(float(media.info.length), 3)
+    except Exception:
+        pass
+    if path.suffix.lower() == ".wav":
+        try:
+            with wavelib.open(str(path), "rb") as w:
+                return round(w.getnframes() / float(w.getframerate()), 3)
+        except Exception:
+            pass
+    if shutil.which("ffprobe"):
+        try:
+            out = subprocess.run(
+                ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
+                 "-of", "default=nw=1:nk=1", str(path)],
+                capture_output=True, text=True, timeout=25,
+            )
+            return round(float(out.stdout.strip()), 3)
+        except Exception:
+            pass
+    return None
 
 
 @app.get("/")
@@ -191,8 +254,9 @@ def delete_track(name: str):
 
 
 @app.get("/api/tracks/{name}/peaks")
-def track_peaks(name: str, points: int = Query(1200, ge=64, le=4000)):
-    return {"peaks": _peaks(_track_path(name), points)}
+def track_peaks(name: str, points: int = Query(1400, ge=64, le=4000)):
+    peaks, source = _peaks(_track_path(name), points)
+    return {"peaks": peaks, "source": source}
 
 
 @app.get("/api/presets")
