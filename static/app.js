@@ -1,4 +1,4 @@
-const BUILD = "1.5.0";
+const BUILD = "1.6.0";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -14,12 +14,11 @@ fetch("/api/version")
     if (v.version !== BUILD) {
       el.classList.add("stale");
       el.textContent = `build ${v.build} · servidor ${v.version}`;
-      console.warn("Servidor y cliente no coinciden:", v.version, BUILD);
     }
   })
   .catch(() => {});
 
-/* ============ contexto y buses ============ */
+/* ============ contexto ============ */
 const ctx = new (window.AudioContext || window.webkitAudioContext)();
 const analyser = ctx.createAnalyser();
 const specAnalyser = ctx.createAnalyser();
@@ -42,15 +41,15 @@ let auxOn = false;
 let auxSource = null;
 let auxStream = null;
 
-/* ============ física del plato ============ */
-const SCRATCH_REF = Math.PI * 3;   // rad/s equivalente a velocidad normal
-const SLICE = 0.085;               // ventana de audio por slice
-const ACCEL = 16;                  // rad/s² del motor
-const FRICTION = 2.6;              // decaimiento al soltar (1/s)
-const BRAKE_FRICTION = 11;         // decaimiento al frenar (1/s)
+/* ============ física ============ */
+const SCRATCH_REF = Math.PI * 3;
+const SLICE = 0.085;
+const ACCEL = 16;
+const FRICTION = 2.6;
+const BRAKE_FRICTION = 11;
 const V_MAX = Math.PI * 14;
-const STOP_EPS = 0.12;             // por debajo se considera parado
-const STEADY_TOL = 0.03;           // tolerancia para pasar a reproducción continua
+const STOP_EPS = 0.12;
+const STEADY_TOL = 0.03;
 
 /* ============ desbloqueo ============ */
 function unlock() {
@@ -102,34 +101,11 @@ function makeDeck(id) {
   sinkEl.autoplay = true;
 
   const d = {
-    id,
-    buffer: null,
-    peaks: null,
-    srcEl: null,
-    elNode: null,
-    url: null,
-    kind: "buffer",
-    source: null,
-    playMode: "stopped",
-    playing: false,
-    muted: false,
-    rate: 1,
-    startOffset: 0,
-    startedAt: 0,
-    angle: 0,
-    sinkId: "",
-    scr: {
-      mode: "idle",
-      vel: 0,
-      lastA: 0,
-      lastT: 0,
-      nextAt: 0,
-      wasPlaying: false,
-      brake: false,
-      afterCue: false,
-      wave: false,
-      dragging: false,
-    },
+    id, buffer: null, peaks: null, srcEl: null, elNode: null, url: null,
+    kind: "buffer", source: null, playMode: "stopped", playing: false,
+    muted: false, rate: 1, startOffset: 0, startedAt: 0, angle: 0, sinkId: "",
+    scr: { mode: "idle", vel: 0, lastA: 0, lastT: 0, nextAt: 0, wasPlaying: false,
+           brake: false, afterCue: false, wave: false, dragging: false },
     nodes: { input, low, mid, high, filter, gain, cross, send, sinkDest, sinkEl },
   };
   decks[id] = d;
@@ -139,7 +115,6 @@ makeDeck("A");
 makeDeck("B");
 
 const durationOf = d => d.buffer?.duration || d.srcEl?.duration || 0;
-
 const pos = d =>
   d.playMode === "steady"
     ? d.startOffset + (ctx.currentTime - d.startedAt) * d.rate
@@ -149,6 +124,14 @@ const fmt = t => {
   t = Math.max(0, t || 0);
   if (!isFinite(t)) t = 0;
   return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+};
+const fmtTenths = t => {
+  t = Math.max(0, t || 0);
+  if (!isFinite(t)) t = 0;
+  const m = Math.floor(t / 60);
+  const s = Math.floor(t % 60);
+  const d10 = Math.floor((t * 10) % 10);
+  return `${m}:${String(s).padStart(2, "0")}.${d10}`;
 };
 
 function toast(msg) {
@@ -195,8 +178,36 @@ $$("input[data-fmt]").forEach(el => {
   el.addEventListener("input", () => paint(el));
 });
 
-/* ============ waveform ============ */
-function computePeaks(buffer, n = 1600) {
+/* ============ picos ============ */
+function peaksFromBytes(ab, n = 1600) {
+  const u8 = new Uint8Array(ab);
+  const out = new Float32Array(n);
+  const chunk = Math.max(1, Math.floor(u8.length / n));
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    let c = 0;
+    const start = i * chunk;
+    const end = Math.min(start + chunk, u8.length);
+    for (let j = start; j < end; j += 5) {
+      sum += Math.abs(u8[j] - 128);
+      c++;
+    }
+    out[i] = c ? sum / c / 128 : 0;
+  }
+  let max = 0;
+  for (const v of out) if (v > max) max = v;
+  if (max > 0) for (let i = 0; i < n; i++) out[i] /= max;
+  const sm = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = out[Math.max(0, i - 1)];
+    const b = out[i];
+    const c2 = out[Math.min(n - 1, i + 1)];
+    sm[i] = (a + b * 2 + c2) / 4;
+  }
+  return sm;
+}
+
+function peaksFromBuffer(buffer, n = 1600) {
   const ch = buffer.getChannelData(0);
   const step = Math.max(1, Math.floor(ch.length / n));
   const out = new Float32Array(n);
@@ -208,10 +219,11 @@ function computePeaks(buffer, n = 1600) {
   }
   let max = 0;
   for (const v of out) if (v > max) max = v;
-  if (max > 0) for (let i = 0; i < out.length; i++) out[i] = out[i] / max;
+  if (max > 0) for (let i = 0; i < out.length; i++) out[i] /= max;
   return out;
 }
 
+/* ============ dibujo de onda ============ */
 function sizeCanvas(cv) {
   const dpr = window.devicePixelRatio || 1;
   const w = cv.clientWidth;
@@ -228,6 +240,30 @@ function sizeCanvas(cv) {
   return { g, w, h };
 }
 
+function drawRuler(g, w, h, dur) {
+  if (!dur) return;
+  let stepSec = 15;
+  if (dur < 60) stepSec = 5;
+  else if (dur > 600) stepSec = 60;
+  const top = 13;
+  g.strokeStyle = "#1f2a34";
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(0, top + 0.5);
+  g.lineTo(w, top + 0.5);
+  g.stroke();
+  g.fillStyle = "#55636f";
+  g.font = "9px ui-monospace, monospace";
+  g.textAlign = "left";
+  for (let t = 0; t <= dur; t += stepSec) {
+    const x = (t / dur) * w;
+    g.fillStyle = "#2a3540";
+    g.fillRect(x, top - 4, 1, 4);
+    g.fillStyle = "#55636f";
+    g.fillText(fmt(t), Math.min(w - 24, x + 3), 10);
+  }
+}
+
 function drawWave(d) {
   const cv = $(`#wave-${d.id}`);
   if (!cv) return;
@@ -236,24 +272,29 @@ function drawWave(d) {
   const { g, w, h } = s;
   g.clearRect(0, 0, w, h);
 
+  const accent = d.id === "A" ? "#ff8a3d" : "#38d6ff";
+  const dur = durationOf(d);
+  drawRuler(g, w, h, dur);
+
   if (!d.peaks || !d.peaks.length) {
     g.fillStyle = "#243040";
     g.fillRect(0, h / 2 - 1, w, 2);
-    g.fillStyle = "#3d4c5c";
-    g.font = "600 10px Inter, sans-serif";
-    g.textAlign = "center";
-    g.fillText("CARGANDO ONDA…", w / 2, h / 2 - 8);
     return;
   }
-  const accent = d.id === "A" ? "#ff8a3d" : "#38d6ff";
-  const mid = h / 2;
+
+  const top = 15;
+  const mid = top + (h - top) / 2;
+  const amp = (h - top) / 2 - 3;
   const step = d.peaks.length / w;
-  g.globalAlpha = 0.62;
-  g.fillStyle = accent;
+  const played = dur ? pos(d) / dur : 0;
+
   for (let x = 0; x < w; x++) {
     const p = d.peaks[Math.floor(x * step)] || 0;
-    const amp = Math.max(1.5, p * (h / 2 - 3));
-    g.fillRect(x, mid - amp, 1, amp * 2);
+    const a = Math.max(1.5, p * amp);
+    const on = x / w <= played;
+    g.fillStyle = on ? accent : "#35454f";
+    g.globalAlpha = on ? 0.95 : 0.55;
+    g.fillRect(x, mid - a, 1, a * 2);
   }
   g.globalAlpha = 1;
 }
@@ -268,7 +309,7 @@ function drawHead(d) {
   const dur = durationOf(d);
   if (!dur) return;
   const x = Math.round(Math.min(1, pos(d) / dur) * w);
-  g.fillStyle = "rgba(255,255,255,.10)";
+  g.fillStyle = "rgba(255,255,255,.09)";
   g.fillRect(0, 0, x, h);
   g.fillStyle = "#ffffff";
   g.fillRect(x, 0, 1.5, h);
@@ -336,10 +377,8 @@ function drawVinyl(d) {
     g.textAlign = "center";
     g.fillText("SIN TRACK", c, c + 4);
   }
-
-  const vel = d.scr.vel;
-  if (Math.abs(vel) > 0.2) {
-    g.strokeStyle = vel < 0 ? "#ffcc4d" : accent;
+  if (Math.abs(d.scr.vel) > 0.2) {
+    g.strokeStyle = d.scr.vel < 0 ? "#ffcc4d" : accent;
     g.lineWidth = 4;
     g.setLineDash(d.scr.mode === "coast" ? [10, 8] : []);
     g.beginPath();
@@ -347,7 +386,6 @@ function drawVinyl(d) {
     g.stroke();
     g.setLineDash([]);
   }
-
   if (d.muted) {
     g.fillStyle = "rgba(255,77,94,.26)";
     g.beginPath();
@@ -356,7 +394,20 @@ function drawVinyl(d) {
   }
 }
 
-/* ============ desplazamiento de posición ============ */
+/* ============ reloj ============ */
+function tickClock() {
+  for (const d of Object.values(decks)) {
+    const dur = durationOf(d);
+    const p = Math.min(pos(d), dur || 0);
+    const tEl = $(`#time-${d.id}`);
+    const dEl = $(`#dur-${d.id}`);
+    if (tEl) tEl.textContent = fmtTenths(p);
+    if (dEl) dEl.textContent = fmt(dur);
+  }
+}
+setInterval(tickClock, 100);
+
+/* ============ posición ============ */
 function advance(d, delta) {
   const dur = durationOf(d);
   if (!dur) return;
@@ -379,7 +430,7 @@ function cutSource(d) {
   }
 }
 
-/* ============ slices de scratch ============ */
+/* ============ slices ============ */
 function pumpScratch(d) {
   const s = d.scr;
   if (d.kind !== "buffer" || !d.buffer) return;
@@ -394,7 +445,7 @@ function pumpScratch(d) {
   const reverse = s.vel < 0;
   const dur = d.buffer.duration;
   const len = SLICE * rate;
-  let offset = reverse ? Math.max(0, d.startOffset - len) : d.startOffset;
+  const offset = reverse ? Math.max(0, d.startOffset - len) : d.startOffset;
 
   const src = ctx.createBufferSource();
   src.buffer = d.buffer;
@@ -417,7 +468,7 @@ function pumpScratch(d) {
   } catch {}
 }
 
-/* ============ motor del plato ============ */
+/* ============ motor ============ */
 function enterSteady(d) {
   if (d.playMode === "steady") return;
   const dur = durationOf(d);
@@ -459,16 +510,13 @@ function platterDrive(d, dt) {
     d.angle += s.vel * dt;
     return;
   }
-
   if (s.mode === "motor") {
     const target = d.rate * SCRATCH_REF;
     const diff = target - s.vel;
     s.vel += Math.sign(diff) * Math.min(Math.abs(diff), ACCEL * dt);
-    if (s.vel > V_MAX) s.vel = V_MAX;
-    if (s.vel < -V_MAX) s.vel = -V_MAX;
+    s.vel = Math.max(-V_MAX, Math.min(V_MAX, s.vel));
     d.angle += s.vel * dt;
     advance(d, s.vel * dt);
-
     if (Math.abs(diff) < Math.abs(target) * STEADY_TOL + 0.02) {
       enterSteady(d);
       return;
@@ -476,12 +524,10 @@ function platterDrive(d, dt) {
     pumpScratch(d);
     return;
   }
-
   if (s.mode === "coast") {
     const fr = s.brake ? BRAKE_FRICTION : FRICTION;
     s.vel *= Math.exp(-fr * dt);
     d.angle += s.vel * dt;
-
     if (Math.abs(s.vel) < STOP_EPS) {
       s.vel = 0;
       s.mode = "idle";
@@ -510,19 +556,10 @@ function render() {
   const now = performance.now();
   const dt = Math.min(0.05, (now - lastT) / 1000);
   lastT = now;
-
   for (const d of Object.values(decks)) {
     const dur = durationOf(d);
-    const p = Math.min(pos(d), dur || 0);
-    if (d.playMode === "steady" && dur && p >= dur - 0.03) stopDeck(d, true);
-
+    if (d.playMode === "steady" && dur && pos(d) >= dur - 0.03) stopDeck(d, true);
     platterDrive(d, dt);
-
-    const tEl = $(`#time-${d.id}`);
-    const dEl = $(`#dur-${d.id}`);
-    if (tEl) tEl.textContent = fmt(p);
-    if (dEl) dEl.textContent = fmt(dur);
-
     drawHead(d);
     drawVinyl(d);
   }
@@ -725,7 +762,7 @@ function resetDeck(d) {
   d.angle = 0;
   const tEl = $(`#time-${d.id}`);
   const dEl = $(`#dur-${d.id}`);
-  if (tEl) tEl.textContent = "0:00";
+  if (tEl) tEl.textContent = "0:00.0";
   if (dEl) dEl.textContent = "0:00";
   redrawDeck(d);
 }
@@ -767,27 +804,12 @@ $$(".file-input").forEach(inp =>
   })
 );
 
-async function fetchServerPeaks(d, name) {
-  try {
-    const res = await fetch(`/api/tracks/${encodeURIComponent(name)}/peaks?points=1600`);
-    if (!res.ok) return false;
-    const data = await res.json();
-    if (!data.peaks?.length) return false;
-    d.peaks = Float32Array.from(data.peaks);
-    redrawDeck(d);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function loadTrack(d, name) {
   resetDeck(d);
   const title = $(`#title-${d.id}`);
   if (title) title.textContent = name;
   diag(d.id, `Abriendo ${name}…`);
   setProg(d.id, 10);
-  drawWave(d);
 
   let res;
   try {
@@ -802,25 +824,36 @@ async function loadTrack(d, name) {
     toast(`No se pudo leer la track (${res.status})`);
     return;
   }
-  setProg(d.id, 40);
+  setProg(d.id, 45);
 
-  const blob = await res.blob();
-  setProg(d.id, 65);
-  const ab = await blob.arrayBuffer();
+  const ab = await res.arrayBuffer();
 
+  /* 1. onda inmediata desde los bytes: siempre existe */
+  d.peaks = peaksFromBytes(ab, 1600);
+  redrawDeck(d);
+  setProg(d.id, 70);
+
+  /* 2. intento de decodificación (refina la onda y habilita el motor) */
+  if (ctx.state !== "running") await ctx.resume();
   let decoded = false;
   try {
-    d.buffer = await ctx.decodeAudioData(ab);
+    d.buffer = await ctx.decodeAudioData(ab.slice(0));
     d.kind = "buffer";
-    d.peaks = computePeaks(d.buffer, 1600);
+    d.peaks = peaksFromBuffer(d.buffer, 1600);
     decoded = true;
-  } catch {
+    redrawDeck(d);
+  } catch (err) {
+    console.warn("decodeAudioData falló:", err?.name || err);
+  }
+
+  /* 3. plan B: elemento de audio */
+  if (!decoded) {
     try {
+      const blob = new Blob([ab]);
       const url = URL.createObjectURL(blob);
       const el = new Audio();
       el.src = url;
       el.preload = "auto";
-      el.crossOrigin = "anonymous";
       await new Promise((ok, fail) => {
         el.onloadedmetadata = ok;
         el.onerror = () => fail(new Error("metadata"));
@@ -832,24 +865,15 @@ async function loadTrack(d, name) {
       d.elNode = ctx.createMediaElementSource(el);
       d.elNode.connect(d.nodes.input);
     } catch {
-      diag(d.id, "El navegador no puede reproducir este archivo", true);
-      setProg(d.id, 100);
-      await fetchServerPeaks(d, name);
-      toast("Formato no reproducible");
-      return;
+      diag(d.id, "Reproducción no disponible · onda sí visible", true);
     }
   }
-
-  if (!decoded) await fetchServerPeaks(d, name);
 
   d.startOffset = 0;
   d.angle = 0;
   if (d.kind === "buffer") {
-    diag(
-      d.id,
-      `${name} · ${fmt(d.buffer.duration)} · ${Math.round(d.buffer.sampleRate / 1000)} kHz`
-    );
-  } else {
+    diag(d.id, `${name} · ${fmt(d.buffer.duration)} · ${Math.round(d.buffer.sampleRate / 1000)} kHz`);
+  } else if (d.srcEl) {
     diag(d.id, `${name} · modo compatible`);
   }
   setProg(d.id, 100);
@@ -908,8 +932,6 @@ function startDeck(d) {
   }
   if (ctx.state !== "running") ctx.resume();
   d.nodes.sinkEl.play().catch(() => {});
-  if (d.kind === "element" && d.srcEl) d.srcEl.playbackRate = 0.25;
-
   cutSource(d);
   d.scr.mode = "motor";
   d.scr.brake = false;
@@ -974,6 +996,7 @@ function seekTo(d, t) {
     }
   }
   drawHead(d);
+  tickClock();
 }
 
 function jumpDeck(d, secs) {
@@ -1044,7 +1067,7 @@ $$("input[data-eq]").forEach(el =>
   })
 );
 
-/* ============ superficies de scratch ============ */
+/* ============ superficies ============ */
 function scratchStart(d, angle, isWave) {
   if (!d.buffer && !d.srcEl) return;
   const s = d.scr;
@@ -1070,9 +1093,8 @@ function scratchMove(d, angle) {
   const now = performance.now();
   const dt = Math.max(0.008, (now - s.lastT) / 1000);
   let delta = angle - s.lastA;
-  if (s.wave) {
-    delta = angle;
-  } else {
+  if (s.wave) delta = angle;
+  else {
     if (delta > Math.PI) delta -= Math.PI * 2;
     if (delta < -Math.PI) delta += Math.PI * 2;
   }
@@ -1138,6 +1160,7 @@ function waveSurface(wrap, deckId) {
     else deck.startOffset = Math.max(0, Math.min(target, dur - 0.02));
     lastX = e.clientX;
     drawHead(deck);
+    tickClock();
   });
   wrap.addEventListener("pointermove", e => {
     const deck = d();
@@ -1152,6 +1175,7 @@ function waveSurface(wrap, deckId) {
     deck.scr.vel = dx * 26;
     pumpScratch(deck);
     drawHead(deck);
+    tickClock();
   });
   const end = () => scratchEnd(d());
   wrap.addEventListener("pointerup", end);
@@ -1387,3 +1411,4 @@ refreshDevices();
 initMidi();
 redrawDeck(decks.A);
 redrawDeck(decks.B);
+tickClock();
