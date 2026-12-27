@@ -1,10 +1,9 @@
-const BUILD = "1.3.0";
+const BUILD = "1.4.0";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 const decks = {};
 
-/* ================= verificación de build ================= */
 console.log("[Dj Nino Neil Pro] build cliente", BUILD);
 fetch("/api/version")
   .then(r => r.json())
@@ -20,23 +19,13 @@ fetch("/api/version")
   })
   .catch(() => {});
 
-/* ================= contexto y cadena maestra ================= */
+/* ============ contexto y buses ============ */
 const ctx = new (window.AudioContext || window.webkitAudioContext)();
-const master = ctx.createGain();
-const limiter = ctx.createDynamicsCompressor();
 const analyser = ctx.createAnalyser();
 const specAnalyser = ctx.createAnalyser();
-const monitor = ctx.createGain();
-
 analyser.fftSize = 1024;
 specAnalyser.fftSize = 2048;
 specAnalyser.smoothingTimeConstant = 0.72;
-
-master.connect(limiter);
-limiter.connect(analyser);
-analyser.connect(monitor);
-monitor.connect(ctx.destination);
-analyser.connect(specAnalyser);
 
 const recDest = ctx.createMediaStreamDestination();
 analyser.connect(recDest);
@@ -45,14 +34,15 @@ const echoBus = ctx.createGain();
 const echoDelay = ctx.createDelay(1.5);
 const echoFb = ctx.createGain();
 echoBus.connect(echoDelay).connect(echoFb).connect(echoDelay);
-echoDelay.connect(master);
+echoDelay.delayTime.value = 0.32;
+echoFb.gain.value = 0.35;
 
 let crossMode = "xfade";
 let auxOn = false;
 let auxSource = null;
 let auxStream = null;
 
-/* ================= desbloqueo ================= */
+/* ============ desbloqueo ============ */
 function unlock() {
   if (ctx.state !== "running") ctx.resume();
   Object.values(decks).forEach(d => d.nodes.sinkEl.play().catch(() => {}));
@@ -67,7 +57,10 @@ ctx.onstatechange = () => {
 $("#unlock").addEventListener("click", unlock);
 if (ctx.state === "running") $("#unlock").classList.add("hide");
 
-/* ================= deck ================= */
+/* ============ deck ============ */
+const SCRATCH_REF = Math.PI * 3;
+const SLICE = 0.085;
+
 function makeDeck(id) {
   const input = ctx.createGain();
   const low = ctx.createBiquadFilter();
@@ -85,17 +78,17 @@ function makeDeck(id) {
   filter.frequency.value = 20000;
   const gain = ctx.createGain();
   const cross = ctx.createGain();
-  const gate = ctx.createGain();
   const send = ctx.createGain();
   send.gain.value = 0;
 
   input.connect(low).connect(mid).connect(high).connect(filter).connect(gain);
   gain.connect(cross);
-  cross.connect(gate).connect(master);
   filter.connect(send).connect(echoBus);
 
   const sinkDest = ctx.createMediaStreamDestination();
   cross.connect(sinkDest);
+  cross.connect(analyser);
+  echoDelay.connect(cross);
 
   const sinkEl = new Audio();
   sinkEl.srcObject = sinkDest.stream;
@@ -105,6 +98,7 @@ function makeDeck(id) {
     id,
     buffer: null,
     peaks: null,
+    peaksFrom: "",
     srcEl: null,
     elNode: null,
     url: null,
@@ -117,7 +111,8 @@ function makeDeck(id) {
     startedAt: 0,
     angle: 0,
     sinkId: "",
-    nodes: { input, low, mid, high, filter, gain, cross, gate, send, sinkDest, sinkEl },
+    scr: { dragging: false, wasPlaying: false, lastA: 0, lastT: 0, velocity: 0, nextAt: 0, wave: false },
+    nodes: { input, low, mid, high, filter, gain, cross, send, sinkDest, sinkEl },
   };
   decks[id] = d;
   return d;
@@ -155,7 +150,7 @@ function diag(deckId, text, isErr = false) {
   el.classList.toggle("err", isErr);
 }
 
-/* ================= porcentajes ================= */
+/* ============ porcentajes ============ */
 function fmtVal(el) {
   const v = +el.value;
   const min = +el.min;
@@ -177,7 +172,295 @@ $$("input[data-fmt]").forEach(el => {
   el.addEventListener("input", () => paint(el));
 });
 
-/* ================= dispositivos ================= */
+/* ============ waveform: capa estática + aguja ============ */
+function computePeaks(buffer, n = 1600) {
+  const ch = buffer.getChannelData(0);
+  const step = Math.max(1, Math.floor(ch.length / n));
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let m = 0;
+    const end = Math.min((i + 1) * step, ch.length);
+    for (let j = i * step; j < end; j++) m = Math.max(m, Math.abs(ch[j]));
+    out[i] = m;
+  }
+  let max = 0;
+  for (const v of out) if (v > max) max = v;
+  if (max > 0) for (let i = 0; i < out.length; i++) out[i] = out[i] / max;
+  return out;
+}
+
+function sizeCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth;
+  const h = cv.clientHeight;
+  if (!w || !h) return null;
+  const tw = Math.round(w * dpr);
+  const th = Math.round(h * dpr);
+  if (cv.width !== tw || cv.height !== th) {
+    cv.width = tw;
+    cv.height = th;
+  }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { g, w, h };
+}
+
+function drawWave(d) {
+  const cv = $(`#wave-${d.id}`);
+  if (!cv) return;
+  const s = sizeCanvas(cv);
+  if (!s) return;
+  const { g, w, h } = s;
+  g.clearRect(0, 0, w, h);
+
+  if (!d.peaks || !d.peaks.length) {
+    g.fillStyle = "#243040";
+    g.fillRect(0, h / 2 - 1, w, 2);
+    g.fillStyle = "#3d4c5c";
+    g.font = "600 10px Inter, sans-serif";
+    g.textAlign = "center";
+    g.fillText("CARGANDO ONDA…", w / 2, h / 2 - 8);
+    return;
+  }
+  const accent = d.id === "A" ? "#ff8a3d" : "#38d6ff";
+  const mid = h / 2;
+  const step = d.peaks.length / w;
+  for (let x = 0; x < w; x++) {
+    const p = d.peaks[Math.floor(x * step)] || 0;
+    const amp = Math.max(1.5, p * (h / 2 - 3));
+    g.fillStyle = accent;
+    g.globalAlpha = 0.62;
+    g.fillRect(x, mid - amp, 1, amp * 2);
+  }
+  g.globalAlpha = 1;
+}
+
+function drawHead(d) {
+  const cv = $(`#head-${d.id}`);
+  if (!cv) return;
+  const s = sizeCanvas(cv);
+  if (!s) return;
+  const { g, w, h } = s;
+  g.clearRect(0, 0, w, h);
+  const dur = durationOf(d);
+  if (!dur) return;
+  const ratio = Math.min(1, pos(d) / dur);
+  const x = Math.round(ratio * w);
+  g.fillStyle = "rgba(255,255,255,.10)";
+  g.fillRect(0, 0, x, h);
+  g.fillStyle = "#ffffff";
+  g.fillRect(x, 0, 1.5, h);
+  g.beginPath();
+  g.moveTo(x - 5, 0);
+  g.lineTo(x + 6, 0);
+  g.lineTo(x + 0.5, 7);
+  g.closePath();
+  g.fill();
+}
+
+function redrawDeck(d) {
+  drawWave(d);
+  drawHead(d);
+}
+
+/* ============ vinilo ============ */
+function drawVinyl(d) {
+  const cv = $(`#platter-${d.id}`);
+  if (!cv) return;
+  const g = cv.getContext("2d");
+  const c = cv.width / 2;
+  const R = c * 0.94;
+  g.clearRect(0, 0, cv.width, cv.height);
+
+  const grad = g.createRadialGradient(c, c, R * 0.15, c, c, R);
+  grad.addColorStop(0, "#242c35");
+  grad.addColorStop(1, "#0c1014");
+  g.fillStyle = grad;
+  g.beginPath();
+  g.arc(c, c, R, 0, Math.PI * 2);
+  g.fill();
+
+  g.strokeStyle = "#2f3944";
+  g.lineWidth = 1.4;
+  for (let r = R * 0.3; r < R * 0.97; r += 5) {
+    g.beginPath();
+    g.arc(c, c, r, 0, Math.PI * 2);
+    g.stroke();
+  }
+
+  g.save();
+  g.translate(c, c);
+  g.rotate(d.angle);
+  const accent = d.id === "A" ? "#ff8a3d" : "#38d6ff";
+  g.fillStyle = accent;
+  g.beginPath();
+  g.arc(0, 0, R * 0.26, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = "#05070a";
+  g.beginPath();
+  g.arc(0, 0, R * 0.04, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = "#05070a";
+  g.lineWidth = 5;
+  g.beginPath();
+  g.moveTo(0, -R * 0.28);
+  g.lineTo(0, -R * 0.9);
+  g.stroke();
+  g.restore();
+
+  if (!d.buffer && !d.srcEl) {
+    g.fillStyle = "rgba(255,255,255,.3)";
+    g.font = "bold 15px Inter, sans-serif";
+    g.textAlign = "center";
+    g.fillText("SIN TRACK", c, c + 4);
+  }
+  if (d.scr.dragging) {
+    g.strokeStyle = accent;
+    g.lineWidth = 4;
+    g.beginPath();
+    g.arc(c, c, R * 0.99, 0, Math.PI * 2);
+    g.stroke();
+  }
+  if (d.muted) {
+    g.fillStyle = "rgba(255,77,94,.26)";
+    g.beginPath();
+    g.arc(c, c, R, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+
+/* ============ bucle de render ============ */
+function render() {
+  for (const d of Object.values(decks)) {
+    const dur = durationOf(d);
+    const p = Math.min(pos(d), dur || 0);
+    if (d.playing && dur && p >= dur - 0.03) stopDeck(d);
+    if (d.playing && !d.scr.dragging) d.angle += d.rate * 0.016 * 4.2;
+
+    const tEl = $(`#time-${d.id}`);
+    const dEl = $(`#dur-${d.id}`);
+    if (tEl) tEl.textContent = fmt(p);
+    if (dEl) dEl.textContent = fmt(dur);
+
+    drawHead(d);
+    drawVinyl(d);
+  }
+}
+
+let looping = true;
+function frame() {
+  try {
+    render();
+  } catch (err) {
+    console.error("frame", err);
+  }
+  if (looping) requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+setInterval(() => {
+  if (document.hidden) return;
+  looping = false;
+  requestAnimationFrame(() => {
+    looping = true;
+    frame();
+  });
+}, 2000);
+
+/* ============ motor de scratch ============ */
+function scratchStart(d, angle, isWave) {
+  if (!d.buffer && !d.srcEl) return;
+  const s = d.scr;
+  s.dragging = true;
+  s.wave = !!isWave;
+  s.wasPlaying = d.playing;
+  s.velocity = 0;
+  s.lastA = angle;
+  s.lastT = performance.now();
+  s.nextAt = 0;
+  stopDeck(d, true);
+}
+
+function scratchMove(d, angle) {
+  const s = d.scr;
+  if (!s.dragging) return;
+  const now = performance.now();
+  const dt = Math.max(0.008, (now - s.lastT) / 1000);
+  let delta = angle - s.lastA;
+  if (s.wave) {
+    delta = angle;
+  } else {
+    if (delta > Math.PI) delta -= Math.PI * 2;
+    if (delta < -Math.PI) delta += Math.PI * 2;
+    d.angle += delta;
+  }
+  s.lastA = angle;
+  s.lastT = now;
+  s.velocity = delta / dt;
+
+  const dur = durationOf(d);
+  const shift = (s.velocity / SCRATCH_REF) * dt * 0.9;
+  if (d.kind === "element" && d.srcEl) {
+    d.srcEl.currentTime = Math.max(0, Math.min(dur - 0.02, d.srcEl.currentTime + shift));
+  } else {
+    d.startOffset = Math.max(0, Math.min(dur - 0.02, d.startOffset + shift));
+  }
+  pumpScratch(d);
+  drawHead(d);
+}
+
+function pumpScratch(d) {
+  const s = d.scr;
+  if (!s.dragging) return;
+  if (d.kind !== "buffer" || !d.buffer) return;
+  const now = ctx.currentTime;
+  if (now < s.nextAt) return;
+  s.nextAt = now + SLICE * 0.65;
+
+  const rate = Math.min(3, Math.max(0.25, Math.abs(s.velocity) / SCRATCH_REF));
+  const reverse = s.velocity < 0;
+  const dur = d.buffer.duration;
+  let offset = d.startOffset;
+  if (reverse) offset = Math.max(0, offset - SLICE * rate);
+
+  const src = ctx.createBufferSource();
+  src.buffer = d.buffer;
+  src.playbackRate.value = rate;
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, now);
+  env.gain.linearRampToValueAtTime(1, now + 0.008);
+  env.gain.setValueAtTime(1, now + Math.max(0.02, SLICE - 0.02));
+  env.gain.linearRampToValueAtTime(0.0001, now + SLICE);
+
+  const lp = ctx.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.frequency.value = 8500;
+  lp.Q.value = 0.6;
+
+  src.connect(env).connect(lp).connect(d.nodes.input);
+  try {
+    src.start(now, Math.max(0, Math.min(offset, dur - 0.02)), SLICE * rate + 0.03);
+  } catch {}
+
+  if (reverse) {
+    d.startOffset = Math.max(0, d.startOffset - SLICE * rate);
+  } else {
+    d.startOffset = Math.min(dur - 0.02, d.startOffset + SLICE * rate);
+  }
+}
+
+function scratchEnd(d) {
+  const s = d.scr;
+  if (!s.dragging) return;
+  s.dragging = false;
+  s.velocity = 0;
+  s.wave = false;
+  if (s.wasPlaying) startDeck(d);
+  else stopDeck(d, true);
+}
+
+/* ============ ruteo de dispositivos ============ */
 async function refreshDevices() {
   if (!navigator.mediaDevices?.enumerateDevices) return;
   let list = [];
@@ -227,7 +510,6 @@ async function applySink(deckId, deviceId) {
   } catch {
     toast("El navegador rechazó esa salida");
   }
-  d.nodes.gate.gain.value = deviceId ? 0 : 1;
   d.nodes.sinkEl.play().catch(() => {});
   updateRoutingText();
 }
@@ -255,7 +537,8 @@ async function setAux() {
       },
     });
     auxSource = ctx.createMediaStreamSource(auxStream);
-    auxSource.connect(master);
+    auxSource.connect(ctx.destination);
+    auxSource.connect(analyser);
     toast("Entrada AUX activa");
   } catch {
     toast("No se pudo abrir la entrada");
@@ -274,7 +557,7 @@ $("#btn-devices")?.addEventListener("click", async () => {
   refreshDevices();
 });
 
-/* ================= mezcla ================= */
+/* ============ mezcla ============ */
 function applyCross() {
   const x = +($("#crossfader")?.value ?? 0.5);
   const a = crossMode === "both" ? 1 : Math.cos((x * Math.PI) / 2);
@@ -307,167 +590,25 @@ $$(".mute").forEach(btn =>
 );
 
 $("#master")?.addEventListener("input", e => {
-  master.gain.value = +e.target.value;
+  const v = +e.target.value;
+  decks.A.nodes.sinkEl.volume = 1;
+  decks.B.nodes.sinkEl.volume = 1;
+  decks.A.nodes.gain.gain.value = Math.min(1.5, decks.A.nodes.gain.gain.value);
+  masterTrim = v;
+  applyMaster();
 });
-master.gain.value = 0.9;
+let masterTrim = 0.9;
+function applyMaster() {
+  decks.A.nodes.sinkEl.volume = Math.min(1, masterTrim);
+  decks.B.nodes.sinkEl.volume = Math.min(1, masterTrim);
+}
+applyMaster();
 
 $("#echo-time")?.addEventListener("input", e => {
   echoDelay.delayTime.value = +e.target.value;
 });
-echoDelay.delayTime.value = 0.32;
-echoFb.gain.value = 0.42;
 
-/* ================= dibujo ================= */
-function computePeaks(buffer, n = 1200) {
-  const ch = buffer.getChannelData(0);
-  const step = Math.max(1, Math.floor(ch.length / n));
-  const out = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    let m = 0;
-    const end = Math.min((i + 1) * step, ch.length);
-    for (let j = i * step; j < end; j++) m = Math.max(m, Math.abs(ch[j]));
-    out[i] = m;
-  }
-  let max = 0;
-  for (const v of out) if (v > max) max = v;
-  if (max > 0) for (let i = 0; i < out.length; i++) out[i] /= max;
-  return out;
-}
-
-function drawWave(d) {
-  const cv = $(`#wave-${d.id}`);
-  if (!cv) return;
-  const dpr = window.devicePixelRatio || 1;
-  const w = cv.clientWidth || cv.width;
-  const h = cv.clientHeight || cv.height;
-  if (!w || !h) return;
-  cv.width = Math.round(w * dpr);
-  cv.height = Math.round(h * dpr);
-  const g = cv.getContext("2d");
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.clearRect(0, 0, w, h);
-
-  const accent = d.id === "A" ? "#ff8a3d" : "#38d6ff";
-  const dur = durationOf(d);
-  const prog = dur ? Math.min(1, pos(d) / dur) : 0;
-
-  if (!d.peaks || !d.peaks.length) {
-    g.fillStyle = "#243040";
-    g.fillRect(0, h / 2 - 1, w, 2);
-    return;
-  }
-  const mid = h / 2;
-  const step = d.peaks.length / w;
-  for (let x = 0; x < w; x++) {
-    const p = d.peaks[Math.floor(x * step)] || 0;
-    const amp = Math.max(1.5, p * (h / 2 - 3));
-    g.fillStyle = x / w <= prog ? accent : "#33414f";
-    g.fillRect(x, mid - amp, 1, amp * 2);
-  }
-  g.fillStyle = "#ffffff";
-  g.fillRect(Math.round(prog * w), 0, 1.5, h);
-}
-
-function drawVinyl(d) {
-  const cv = $(`#platter-${d.id}`);
-  if (!cv) return;
-  const g = cv.getContext("2d");
-  const c = cv.width / 2;
-  const R = c * 0.94;
-  g.clearRect(0, 0, cv.width, cv.height);
-
-  const grad = g.createRadialGradient(c, c, R * 0.15, c, c, R);
-  grad.addColorStop(0, "#242c35");
-  grad.addColorStop(1, "#0c1014");
-  g.fillStyle = grad;
-  g.beginPath();
-  g.arc(c, c, R, 0, Math.PI * 2);
-  g.fill();
-
-  g.strokeStyle = "#2f3944";
-  g.lineWidth = 1.4;
-  for (let r = R * 0.3; r < R * 0.97; r += 5) {
-    g.beginPath();
-    g.arc(c, c, r, 0, Math.PI * 2);
-    g.stroke();
-  }
-
-  g.save();
-  g.translate(c, c);
-  g.rotate(d.angle);
-  const accent = d.id === "A" ? "#ff8a3d" : "#38d6ff";
-  g.fillStyle = accent;
-  g.beginPath();
-  g.arc(0, 0, R * 0.26, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = "#05070a";
-  g.beginPath();
-  g.arc(0, 0, R * 0.04, 0, Math.PI * 2);
-  g.fill();
-  g.strokeStyle = "#05070a";
-  g.lineWidth = 5;
-  g.beginPath();
-  g.moveTo(0, -R * 0.28);
-  g.lineTo(0, -R * 0.9);
-  g.stroke();
-  g.restore();
-
-  if (!d.buffer && !d.srcEl) {
-    g.fillStyle = "rgba(255,255,255,.28)";
-    g.font = "bold 15px Inter, sans-serif";
-    g.textAlign = "center";
-    g.fillText("SIN TRACK", c, c + 4);
-  }
-  if (d.muted) {
-    g.fillStyle = "rgba(255,77,94,.26)";
-    g.beginPath();
-    g.arc(c, c, R, 0, Math.PI * 2);
-    g.fill();
-  }
-}
-
-function render() {
-  for (const d of Object.values(decks)) {
-    const dur = durationOf(d);
-    const p = Math.min(pos(d), dur || 0);
-    if (d.playing && dur && p >= dur - 0.03) stopDeck(d);
-    if (d.playing) d.angle += d.rate * 0.016 * 4.2;
-
-    const tEl = $(`#time-${d.id}`);
-    const dEl = $(`#dur-${d.id}`);
-    const lEl = $(`#line-${d.id}`);
-    if (tEl) tEl.textContent = fmt(p);
-    if (dEl) dEl.textContent = fmt(dur);
-    if (lEl) lEl.style.width = `${dur ? (p / dur) * 100 : 0}%`;
-
-    drawWave(d);
-    drawVinyl(d);
-  }
-}
-
-let looping = true;
-function frame() {
-  try {
-    render();
-  } catch (err) {
-    console.error("frame", err);
-  }
-  if (looping) requestAnimationFrame(frame);
-}
-requestAnimationFrame(frame);
-
-setInterval(() => {
-  if (document.hidden) return;
-  looping = false;
-  requestAnimationFrame(() => {
-    looping = true;
-    frame();
-  });
-}, 2000);
-
-render();
-
-/* ================= carga ================= */
+/* ============ carga ============ */
 function setProg(id, pct) {
   const box = $(`#prog-${id}`);
   if (!box) return;
@@ -477,7 +618,7 @@ function setProg(id, pct) {
 }
 
 function resetDeck(d) {
-  stopDeck(d);
+  stopDeck(d, true);
   if (d.srcEl) {
     try { d.srcEl.pause(); } catch {}
     d.srcEl.removeAttribute("src");
@@ -492,15 +633,15 @@ function resetDeck(d) {
   d.url = null;
   d.buffer = null;
   d.peaks = null;
+  d.peaksFrom = "";
   d.kind = "buffer";
   d.startOffset = 0;
   d.angle = 0;
   const tEl = $(`#time-${d.id}`);
   const dEl = $(`#dur-${d.id}`);
-  const lEl = $(`#line-${d.id}`);
   if (tEl) tEl.textContent = "0:00";
   if (dEl) dEl.textContent = "0:00";
-  if (lEl) lEl.style.width = "0%";
+  redrawDeck(d);
 }
 
 function uploadFile(deckId, file) {
@@ -540,12 +681,28 @@ $$(".file-input").forEach(inp =>
   })
 );
 
+async function fetchServerPeaks(d, name) {
+  try {
+    const res = await fetch(`/api/tracks/${encodeURIComponent(name)}/peaks?points=1600`);
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (!data.peaks?.length) return false;
+    d.peaks = Float32Array.from(data.peaks);
+    d.peaksFrom = data.source || "servidor";
+    redrawDeck(d);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function loadTrack(d, name) {
   resetDeck(d);
   const title = $(`#title-${d.id}`);
   if (title) title.textContent = name;
   diag(d.id, `Abriendo ${name}…`);
   setProg(d.id, 10);
+  drawWave(d);
 
   let res;
   try {
@@ -566,10 +723,13 @@ async function loadTrack(d, name) {
   setProg(d.id, 65);
   const ab = await blob.arrayBuffer();
 
+  let decoded = false;
   try {
     d.buffer = await ctx.decodeAudioData(ab);
     d.kind = "buffer";
-    d.peaks = computePeaks(d.buffer, 1400);
+    d.peaks = computePeaks(d.buffer, 1600);
+    d.peaksFrom = "decodificado";
+    decoded = true;
   } catch {
     try {
       const url = URL.createObjectURL(blob);
@@ -587,15 +747,16 @@ async function loadTrack(d, name) {
       d.kind = "element";
       d.elNode = ctx.createMediaElementSource(el);
       d.elNode.connect(d.nodes.input);
-      d.peaks = new Float32Array(600).fill(0.32);
-      diag(d.id, `${name} · modo compatible`);
     } catch {
       diag(d.id, "El navegador no puede reproducir este archivo", true);
       setProg(d.id, 100);
+      await fetchServerPeaks(d, name);
       toast("Formato no reproducible");
       return;
     }
   }
+
+  if (!decoded) await fetchServerPeaks(d, name);
 
   d.startOffset = 0;
   d.angle = 0;
@@ -604,18 +765,16 @@ async function loadTrack(d, name) {
       d.id,
       `${name} · ${fmt(d.buffer.duration)} · ${Math.round(d.buffer.sampleRate / 1000)} kHz`
     );
+  } else {
+    diag(d.id, `${name} · modo compatible`);
   }
   setProg(d.id, 100);
 
-  drawWave(d);
-  drawVinyl(d);
+  redrawDeck(d);
+  requestAnimationFrame(() => redrawDeck(d));
+
   const dEl = $(`#dur-${d.id}`);
   if (dEl) dEl.textContent = fmt(durationOf(d));
-  requestAnimationFrame(() => {
-    drawWave(d);
-    drawVinyl(d);
-  });
-
   toast(`Deck ${d.id}: ${name}`);
 }
 
@@ -658,7 +817,7 @@ $$(".load-btn").forEach(btn =>
 );
 $("#btn-refresh-crate")?.addEventListener("click", refreshLibrary);
 
-/* ================= transporte ================= */
+/* ============ transporte ============ */
 async function startDeck(d) {
   const ready = d.buffer || (d.kind === "element" && d.srcEl);
   if (!ready) {
@@ -693,7 +852,7 @@ async function startDeck(d) {
   $("#led-state")?.classList.add("on");
 }
 
-function stopDeck(d) {
+function stopDeck(d, silent) {
   if (d.kind === "element" && d.srcEl) {
     try { d.srcEl.pause(); } catch {}
   } else if (d.source) {
@@ -703,6 +862,7 @@ function stopDeck(d) {
     d.source = null;
   }
   d.playing = false;
+  if (silent) return;
   const btn = $(`[data-action="play"][data-deck="${d.id}"]`);
   if (btn) {
     btn.textContent = "PLAY";
@@ -723,10 +883,11 @@ function seekTo(d, t) {
   } else {
     d.startOffset = target;
     if (d.playing) {
-      stopDeck(d);
+      stopDeck(d, true);
       startDeck(d);
     }
   }
+  drawHead(d);
 }
 
 function cueDeck(d) {
@@ -738,7 +899,6 @@ function cueDeck(d) {
 function jumpDeck(d, secs) {
   if (!d.buffer && !d.srcEl) return;
   seekTo(d, pos(d) + secs);
-  drawWave(d);
 }
 
 $$(".pad").forEach(pad => {
@@ -771,7 +931,7 @@ $$(".pad").forEach(pad => {
   }
 });
 
-/* ================= controles ================= */
+/* ============ controles ============ */
 $$("input[data-control]").forEach(el => {
   el.addEventListener("input", () => {
     const d = decks[el.dataset.deck];
@@ -804,104 +964,81 @@ $$("input[data-eq]").forEach(el =>
   })
 );
 
-/* ================= scratch ================= */
-function scratchSurface(el, deckId) {
+/* ============ superficie de scratch ============ */
+function platterSurface(cv, deckId) {
   const d = () => decks[deckId];
-  let dragging = false;
-  let lastAngle = 0;
-  let lastTick = 0;
-  let wasPlaying = false;
-
   const angleAt = e => {
-    const r = el.getBoundingClientRect();
+    const r = cv.getBoundingClientRect();
     return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2));
   };
-
-  el.addEventListener("pointerdown", e => {
-    const deck = d();
-    if (!deck.buffer && !deck.srcEl) return;
-    dragging = true;
-    wasPlaying = deck.playing;
-    stopDeck(deck);
-    lastAngle = angleAt(e);
-    el.setPointerCapture?.(e.pointerId);
-  });
-
-  el.addEventListener("pointermove", e => {
-    if (!dragging) return;
-    const a = angleAt(e);
-    let delta = a - lastAngle;
-    if (delta > Math.PI) delta -= Math.PI * 2;
-    if (delta < -Math.PI) delta += Math.PI * 2;
-    lastAngle = a;
-
-    const deck = d();
-    const speed = Math.max(0.3, Math.min(3, Math.abs(delta) * 28));
-
-    if (deck.kind === "element" && deck.srcEl) {
-      deck.srcEl.playbackRate = speed;
-      deck.srcEl.currentTime = Math.max(0, deck.srcEl.currentTime + delta * 0.12);
-      if (deck.srcEl.paused) deck.srcEl.play().catch(() => {});
-      deck.angle += delta;
-      return;
-    }
-    const dur = deck.buffer.duration;
-    deck.startOffset = Math.max(0, Math.min(dur - 0.02, deck.startOffset + delta * 0.12));
-    deck.angle += delta;
-    if (ctx.currentTime - lastTick > 0.06) {
-      lastTick = ctx.currentTime;
-      const src = ctx.createBufferSource();
-      src.buffer = deck.buffer;
-      src.playbackRate.value = speed;
-      src.connect(deck.nodes.input);
-      src.start(0, deck.startOffset, 0.08);
-    }
-  });
-
-  const end = () => {
-    if (!dragging) return;
-    dragging = false;
-    if (wasPlaying) startDeck(d());
-  };
-  el.addEventListener("pointerup", end);
-  el.addEventListener("pointercancel", end);
-}
-$$(".platter").forEach(cv => scratchSurface(cv, cv.dataset.deck));
-
-$$(".wave").forEach(cv => {
-  const d = () => decks[cv.dataset.deck];
-  let down = false;
-  let wasPlaying = false;
-
-  const seek = e => {
-    const deck = d();
-    const dur = durationOf(deck);
-    if (!dur) return;
-    const r = cv.getBoundingClientRect();
-    const ratio = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-    seekTo(deck, ratio * dur);
-  };
-
   cv.addEventListener("pointerdown", e => {
-    const deck = d();
-    if (!deck.buffer && !deck.srcEl) return;
-    down = true;
-    wasPlaying = deck.playing;
-    cv.setPointerCapture(e.pointerId);
-    stopDeck(deck);
-    seek(e);
+    if (!d().buffer && !d().srcEl) return;
+    cv.setPointerCapture?.(e.pointerId);
+    scratchStart(d(), angleAt(e), false);
   });
   cv.addEventListener("pointermove", e => {
-    if (down) seek(e);
+    if (d().scr.dragging) scratchMove(d(), angleAt(e));
   });
-  cv.addEventListener("pointerup", () => {
-    if (!down) return;
-    down = false;
-    if (wasPlaying) startDeck(d());
-  });
-});
+  const end = () => scratchEnd(d());
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", end);
+}
+$$(".platter").forEach(cv => platterSurface(cv, cv.dataset.deck));
 
-/* ================= VU y espectro ================= */
+/* ============ superficie de onda ============ */
+function waveSurface(wrap, deckId) {
+  const d = () => decks[deckId];
+  const ratioAt = e => {
+    const r = wrap.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  };
+  let lastX = 0;
+  wrap.addEventListener("pointerdown", e => {
+    const deck = d();
+    if (!deck.buffer && !deck.srcEl) return;
+    wrap.setPointerCapture(e.pointerId);
+    const dur = durationOf(deck);
+    const r = ratioAt(e);
+    scratchStart(deck, 0, true);
+    deck.scr.velocity = 0;
+    if (dur) {
+      const target = r * dur;
+      if (deck.kind === "element" && deck.srcEl) deck.srcEl.currentTime = target;
+      else deck.startOffset = Math.max(0, Math.min(target, dur - 0.02));
+    }
+    lastX = e.clientX;
+    drawHead(deck);
+  });
+  wrap.addEventListener("pointermove", e => {
+    const deck = d();
+    if (!deck.scr.dragging) return;
+    const dur = durationOf(deck);
+    if (!dur) return;
+    const dx = e.clientX - lastX;
+    lastX = e.clientX;
+    const target = ratioAt(e) * dur;
+    if (deck.kind === "element" && deck.srcEl) deck.srcEl.currentTime = target;
+    else deck.startOffset = Math.max(0, Math.min(target, dur - 0.02));
+    deck.scr.velocity = dx * 24;
+    pumpScratch(deck);
+    drawHead(deck);
+  });
+  const end = () => scratchEnd(d());
+  wrap.addEventListener("pointerup", end);
+  wrap.addEventListener("pointercancel", end);
+}
+$$(".wave-wrap").forEach(w => waveSurface(w, w.dataset.deck));
+
+/* redibujo al cambiar tamaño */
+const ro = new ResizeObserver(entries => {
+  for (const entry of entries) {
+    const id = entry.target.dataset.deck;
+    if (id && decks[id]) redrawDeck(decks[id]);
+  }
+});
+$$(".wave-wrap").forEach(w => ro.observe(w));
+
+/* ============ VU y espectro ============ */
 const timeData = new Uint8Array(analyser.fftSize);
 (function vu() {
   try {
@@ -948,7 +1085,7 @@ const peaksHold = new Float32Array(BARS);
   requestAnimationFrame(spectrum);
 })();
 
-/* ================= grabación ================= */
+/* ============ grabación ============ */
 let recorder = null;
 let chunks = [];
 $("#btn-record")?.addEventListener("click", () => {
@@ -979,7 +1116,7 @@ $("#btn-record")?.addEventListener("click", () => {
   toast("Grabando sesión...");
 });
 
-/* ================= presets ================= */
+/* ============ presets ============ */
 const MAPPABLE = $$("[data-midi-target]");
 
 async function refreshPresets() {
@@ -1030,7 +1167,7 @@ $("#btn-del-preset")?.addEventListener("click", async () => {
   toast("Preset borrado");
 });
 
-/* ================= MIDI ================= */
+/* ============ MIDI ============ */
 let midiLearn = false;
 let learnTarget = null;
 const midiMap = {};
@@ -1095,7 +1232,7 @@ function onMidi(msg) {
   }
 }
 
-/* ================= atajos ================= */
+/* ============ atajos ============ */
 addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
   const k = e.key.toLowerCase();
@@ -1116,8 +1253,10 @@ addEventListener("keydown", e => {
   }
 });
 
-/* ================= init ================= */
+/* ============ init ============ */
 refreshLibrary();
 refreshPresets();
 refreshDevices();
 initMidi();
+redrawDeck(decks.A);
+redrawDeck(decks.B);
