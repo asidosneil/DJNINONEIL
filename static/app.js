@@ -1,4 +1,4 @@
-const BUILD = "1.4.0";
+const BUILD = "1.5.0";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -42,6 +42,16 @@ let auxOn = false;
 let auxSource = null;
 let auxStream = null;
 
+/* ============ física del plato ============ */
+const SCRATCH_REF = Math.PI * 3;   // rad/s equivalente a velocidad normal
+const SLICE = 0.085;               // ventana de audio por slice
+const ACCEL = 16;                  // rad/s² del motor
+const FRICTION = 2.6;              // decaimiento al soltar (1/s)
+const BRAKE_FRICTION = 11;         // decaimiento al frenar (1/s)
+const V_MAX = Math.PI * 14;
+const STOP_EPS = 0.12;             // por debajo se considera parado
+const STEADY_TOL = 0.03;           // tolerancia para pasar a reproducción continua
+
 /* ============ desbloqueo ============ */
 function unlock() {
   if (ctx.state !== "running") ctx.resume();
@@ -58,9 +68,6 @@ $("#unlock").addEventListener("click", unlock);
 if (ctx.state === "running") $("#unlock").classList.add("hide");
 
 /* ============ deck ============ */
-const SCRATCH_REF = Math.PI * 3;
-const SLICE = 0.085;
-
 function makeDeck(id) {
   const input = ctx.createGain();
   const low = ctx.createBiquadFilter();
@@ -98,12 +105,12 @@ function makeDeck(id) {
     id,
     buffer: null,
     peaks: null,
-    peaksFrom: "",
     srcEl: null,
     elNode: null,
     url: null,
     kind: "buffer",
     source: null,
+    playMode: "stopped",
     playing: false,
     muted: false,
     rate: 1,
@@ -111,7 +118,18 @@ function makeDeck(id) {
     startedAt: 0,
     angle: 0,
     sinkId: "",
-    scr: { dragging: false, wasPlaying: false, lastA: 0, lastT: 0, velocity: 0, nextAt: 0, wave: false },
+    scr: {
+      mode: "idle",
+      vel: 0,
+      lastA: 0,
+      lastT: 0,
+      nextAt: 0,
+      wasPlaying: false,
+      brake: false,
+      afterCue: false,
+      wave: false,
+      dragging: false,
+    },
     nodes: { input, low, mid, high, filter, gain, cross, send, sinkDest, sinkEl },
   };
   decks[id] = d;
@@ -123,11 +141,9 @@ makeDeck("B");
 const durationOf = d => d.buffer?.duration || d.srcEl?.duration || 0;
 
 const pos = d =>
-  d.kind === "element"
-    ? d.srcEl?.currentTime || 0
-    : d.playing
-      ? d.startOffset + (ctx.currentTime - d.startedAt) * d.rate
-      : d.startOffset;
+  d.playMode === "steady"
+    ? d.startOffset + (ctx.currentTime - d.startedAt) * d.rate
+    : d.startOffset;
 
 const fmt = t => {
   t = Math.max(0, t || 0);
@@ -148,6 +164,13 @@ function diag(deckId, text, isErr = false) {
   if (!el) return;
   el.textContent = text;
   el.classList.toggle("err", isErr);
+}
+
+function setPlayBtn(d, on) {
+  const btn = $(`[data-action="play"][data-deck="${d.id}"]`);
+  if (!btn) return;
+  btn.textContent = on ? "PAUSE" : "PLAY";
+  btn.classList.toggle("armed", on);
 }
 
 /* ============ porcentajes ============ */
@@ -172,7 +195,7 @@ $$("input[data-fmt]").forEach(el => {
   el.addEventListener("input", () => paint(el));
 });
 
-/* ============ waveform: capa estática + aguja ============ */
+/* ============ waveform ============ */
 function computePeaks(buffer, n = 1600) {
   const ch = buffer.getChannelData(0);
   const step = Math.max(1, Math.floor(ch.length / n));
@@ -225,11 +248,11 @@ function drawWave(d) {
   const accent = d.id === "A" ? "#ff8a3d" : "#38d6ff";
   const mid = h / 2;
   const step = d.peaks.length / w;
+  g.globalAlpha = 0.62;
+  g.fillStyle = accent;
   for (let x = 0; x < w; x++) {
     const p = d.peaks[Math.floor(x * step)] || 0;
     const amp = Math.max(1.5, p * (h / 2 - 3));
-    g.fillStyle = accent;
-    g.globalAlpha = 0.62;
     g.fillRect(x, mid - amp, 1, amp * 2);
   }
   g.globalAlpha = 1;
@@ -244,8 +267,7 @@ function drawHead(d) {
   g.clearRect(0, 0, w, h);
   const dur = durationOf(d);
   if (!dur) return;
-  const ratio = Math.min(1, pos(d) / dur);
-  const x = Math.round(ratio * w);
+  const x = Math.round(Math.min(1, pos(d) / dur) * w);
   g.fillStyle = "rgba(255,255,255,.10)";
   g.fillRect(0, 0, x, h);
   g.fillStyle = "#ffffff";
@@ -314,13 +336,18 @@ function drawVinyl(d) {
     g.textAlign = "center";
     g.fillText("SIN TRACK", c, c + 4);
   }
-  if (d.scr.dragging) {
-    g.strokeStyle = accent;
+
+  const vel = d.scr.vel;
+  if (Math.abs(vel) > 0.2) {
+    g.strokeStyle = vel < 0 ? "#ffcc4d" : accent;
     g.lineWidth = 4;
+    g.setLineDash(d.scr.mode === "coast" ? [10, 8] : []);
     g.beginPath();
     g.arc(c, c, R * 0.99, 0, Math.PI * 2);
     g.stroke();
+    g.setLineDash([]);
   }
+
   if (d.muted) {
     g.fillStyle = "rgba(255,77,94,.26)";
     g.beginPath();
@@ -329,13 +356,167 @@ function drawVinyl(d) {
   }
 }
 
-/* ============ bucle de render ============ */
+/* ============ desplazamiento de posición ============ */
+function advance(d, delta) {
+  const dur = durationOf(d);
+  if (!dur) return;
+  if (d.kind === "element" && d.srcEl) {
+    d.srcEl.currentTime = Math.max(0, Math.min(dur - 0.02, d.srcEl.currentTime + delta));
+    return;
+  }
+  d.startOffset = Math.max(0, Math.min(dur - 0.02, d.startOffset + delta));
+}
+
+function cutSource(d) {
+  if (d.source) {
+    d.startOffset = Math.min(pos(d), durationOf(d));
+    try { d.source.onended = null; } catch {}
+    try { d.source.stop(); } catch {}
+    d.source = null;
+  }
+  if (d.kind === "element" && d.srcEl) {
+    try { d.srcEl.pause(); } catch {}
+  }
+}
+
+/* ============ slices de scratch ============ */
+function pumpScratch(d) {
+  const s = d.scr;
+  if (d.kind !== "buffer" || !d.buffer) return;
+  const now = ctx.currentTime;
+  if (now < s.nextAt) return;
+  s.nextAt = now + SLICE * 0.62;
+
+  const speed = Math.abs(s.vel);
+  if (speed < 0.35) return;
+
+  const rate = Math.min(3, Math.max(0.25, speed / SCRATCH_REF));
+  const reverse = s.vel < 0;
+  const dur = d.buffer.duration;
+  const len = SLICE * rate;
+  let offset = reverse ? Math.max(0, d.startOffset - len) : d.startOffset;
+
+  const src = ctx.createBufferSource();
+  src.buffer = d.buffer;
+  src.playbackRate.value = rate;
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, now);
+  env.gain.linearRampToValueAtTime(1, now + 0.008);
+  env.gain.setValueAtTime(1, now + Math.max(0.02, SLICE - 0.02));
+  env.gain.linearRampToValueAtTime(0.0001, now + SLICE);
+
+  const lp = ctx.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.frequency.value = 8500;
+  lp.Q.value = 0.6;
+
+  src.connect(env).connect(lp).connect(d.nodes.input);
+  try {
+    src.start(now, Math.max(0, Math.min(offset, dur - 0.02)), len + 0.03);
+  } catch {}
+}
+
+/* ============ motor del plato ============ */
+function enterSteady(d) {
+  if (d.playMode === "steady") return;
+  const dur = durationOf(d);
+  if (!dur) return;
+
+  if (d.kind === "element" && d.srcEl) {
+    d.srcEl.playbackRate = d.rate;
+    d.srcEl.play().catch(() => {});
+    d.playMode = "steady";
+    d.playing = true;
+    setPlayBtn(d, true);
+    return;
+  }
+  if (d.startOffset >= dur - 0.05) d.startOffset = 0;
+  const src = ctx.createBufferSource();
+  src.buffer = d.buffer;
+  src.playbackRate.value = d.rate;
+  src.connect(d.nodes.input);
+  src.start(0, d.startOffset);
+  src.onended = () => {
+    if (d.source !== src || d.playMode !== "steady") return;
+    d.playMode = "stopped";
+    d.playing = false;
+    d.source = null;
+    setPlayBtn(d, false);
+  };
+  d.source = src;
+  d.startedAt = ctx.currentTime;
+  d.playMode = "steady";
+  d.playing = true;
+  setPlayBtn(d, true);
+}
+
+function platterDrive(d, dt) {
+  const s = d.scr;
+  if (!durationOf(d)) return;
+
+  if (s.mode === "hand") {
+    d.angle += s.vel * dt;
+    return;
+  }
+
+  if (s.mode === "motor") {
+    const target = d.rate * SCRATCH_REF;
+    const diff = target - s.vel;
+    s.vel += Math.sign(diff) * Math.min(Math.abs(diff), ACCEL * dt);
+    if (s.vel > V_MAX) s.vel = V_MAX;
+    if (s.vel < -V_MAX) s.vel = -V_MAX;
+    d.angle += s.vel * dt;
+    advance(d, s.vel * dt);
+
+    if (Math.abs(diff) < Math.abs(target) * STEADY_TOL + 0.02) {
+      enterSteady(d);
+      return;
+    }
+    pumpScratch(d);
+    return;
+  }
+
+  if (s.mode === "coast") {
+    const fr = s.brake ? BRAKE_FRICTION : FRICTION;
+    s.vel *= Math.exp(-fr * dt);
+    d.angle += s.vel * dt;
+
+    if (Math.abs(s.vel) < STOP_EPS) {
+      s.vel = 0;
+      s.mode = "idle";
+      if (s.afterCue) {
+        s.afterCue = false;
+        d.startOffset = 0;
+      }
+      if (s.wasPlaying && !s.brake) {
+        s.wasPlaying = false;
+        startDeck(d);
+      } else {
+        d.playMode = "stopped";
+        d.playing = false;
+        setPlayBtn(d, false);
+      }
+      return;
+    }
+    advance(d, s.vel * dt);
+    pumpScratch(d);
+  }
+}
+
+/* ============ bucle ============ */
+let lastT = performance.now();
 function render() {
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
+
   for (const d of Object.values(decks)) {
     const dur = durationOf(d);
     const p = Math.min(pos(d), dur || 0);
-    if (d.playing && dur && p >= dur - 0.03) stopDeck(d);
-    if (d.playing && !d.scr.dragging) d.angle += d.rate * 0.016 * 4.2;
+    if (d.playMode === "steady" && dur && p >= dur - 0.03) stopDeck(d, true);
+
+    platterDrive(d, dt);
 
     const tEl = $(`#time-${d.id}`);
     const dEl = $(`#dur-${d.id}`);
@@ -367,100 +548,7 @@ setInterval(() => {
   });
 }, 2000);
 
-/* ============ motor de scratch ============ */
-function scratchStart(d, angle, isWave) {
-  if (!d.buffer && !d.srcEl) return;
-  const s = d.scr;
-  s.dragging = true;
-  s.wave = !!isWave;
-  s.wasPlaying = d.playing;
-  s.velocity = 0;
-  s.lastA = angle;
-  s.lastT = performance.now();
-  s.nextAt = 0;
-  stopDeck(d, true);
-}
-
-function scratchMove(d, angle) {
-  const s = d.scr;
-  if (!s.dragging) return;
-  const now = performance.now();
-  const dt = Math.max(0.008, (now - s.lastT) / 1000);
-  let delta = angle - s.lastA;
-  if (s.wave) {
-    delta = angle;
-  } else {
-    if (delta > Math.PI) delta -= Math.PI * 2;
-    if (delta < -Math.PI) delta += Math.PI * 2;
-    d.angle += delta;
-  }
-  s.lastA = angle;
-  s.lastT = now;
-  s.velocity = delta / dt;
-
-  const dur = durationOf(d);
-  const shift = (s.velocity / SCRATCH_REF) * dt * 0.9;
-  if (d.kind === "element" && d.srcEl) {
-    d.srcEl.currentTime = Math.max(0, Math.min(dur - 0.02, d.srcEl.currentTime + shift));
-  } else {
-    d.startOffset = Math.max(0, Math.min(dur - 0.02, d.startOffset + shift));
-  }
-  pumpScratch(d);
-  drawHead(d);
-}
-
-function pumpScratch(d) {
-  const s = d.scr;
-  if (!s.dragging) return;
-  if (d.kind !== "buffer" || !d.buffer) return;
-  const now = ctx.currentTime;
-  if (now < s.nextAt) return;
-  s.nextAt = now + SLICE * 0.65;
-
-  const rate = Math.min(3, Math.max(0.25, Math.abs(s.velocity) / SCRATCH_REF));
-  const reverse = s.velocity < 0;
-  const dur = d.buffer.duration;
-  let offset = d.startOffset;
-  if (reverse) offset = Math.max(0, offset - SLICE * rate);
-
-  const src = ctx.createBufferSource();
-  src.buffer = d.buffer;
-  src.playbackRate.value = rate;
-
-  const env = ctx.createGain();
-  env.gain.setValueAtTime(0.0001, now);
-  env.gain.linearRampToValueAtTime(1, now + 0.008);
-  env.gain.setValueAtTime(1, now + Math.max(0.02, SLICE - 0.02));
-  env.gain.linearRampToValueAtTime(0.0001, now + SLICE);
-
-  const lp = ctx.createBiquadFilter();
-  lp.type = "lowpass";
-  lp.frequency.value = 8500;
-  lp.Q.value = 0.6;
-
-  src.connect(env).connect(lp).connect(d.nodes.input);
-  try {
-    src.start(now, Math.max(0, Math.min(offset, dur - 0.02)), SLICE * rate + 0.03);
-  } catch {}
-
-  if (reverse) {
-    d.startOffset = Math.max(0, d.startOffset - SLICE * rate);
-  } else {
-    d.startOffset = Math.min(dur - 0.02, d.startOffset + SLICE * rate);
-  }
-}
-
-function scratchEnd(d) {
-  const s = d.scr;
-  if (!s.dragging) return;
-  s.dragging = false;
-  s.velocity = 0;
-  s.wave = false;
-  if (s.wasPlaying) startDeck(d);
-  else stopDeck(d, true);
-}
-
-/* ============ ruteo de dispositivos ============ */
+/* ============ dispositivos ============ */
 async function refreshDevices() {
   if (!navigator.mediaDevices?.enumerateDevices) return;
   let list = [];
@@ -589,19 +677,16 @@ $$(".mute").forEach(btn =>
   })
 );
 
-$("#master")?.addEventListener("input", e => {
-  const v = +e.target.value;
-  decks.A.nodes.sinkEl.volume = 1;
-  decks.B.nodes.sinkEl.volume = 1;
-  decks.A.nodes.gain.gain.value = Math.min(1.5, decks.A.nodes.gain.gain.value);
-  masterTrim = v;
-  applyMaster();
-});
 let masterTrim = 0.9;
 function applyMaster() {
-  decks.A.nodes.sinkEl.volume = Math.min(1, masterTrim);
-  decks.B.nodes.sinkEl.volume = Math.min(1, masterTrim);
+  const v = Math.min(1, masterTrim);
+  decks.A.nodes.sinkEl.volume = v;
+  decks.B.nodes.sinkEl.volume = v;
 }
+$("#master")?.addEventListener("input", e => {
+  masterTrim = +e.target.value;
+  applyMaster();
+});
 applyMaster();
 
 $("#echo-time")?.addEventListener("input", e => {
@@ -619,6 +704,8 @@ function setProg(id, pct) {
 
 function resetDeck(d) {
   stopDeck(d, true);
+  d.scr.mode = "idle";
+  d.scr.vel = 0;
   if (d.srcEl) {
     try { d.srcEl.pause(); } catch {}
     d.srcEl.removeAttribute("src");
@@ -633,7 +720,6 @@ function resetDeck(d) {
   d.url = null;
   d.buffer = null;
   d.peaks = null;
-  d.peaksFrom = "";
   d.kind = "buffer";
   d.startOffset = 0;
   d.angle = 0;
@@ -688,7 +774,6 @@ async function fetchServerPeaks(d, name) {
     const data = await res.json();
     if (!data.peaks?.length) return false;
     d.peaks = Float32Array.from(data.peaks);
-    d.peaksFrom = data.source || "servidor";
     redrawDeck(d);
     return true;
   } catch {
@@ -728,7 +813,6 @@ async function loadTrack(d, name) {
     d.buffer = await ctx.decodeAudioData(ab);
     d.kind = "buffer";
     d.peaks = computePeaks(d.buffer, 1600);
-    d.peaksFrom = "decodificado";
     decoded = true;
   } catch {
     try {
@@ -769,7 +853,6 @@ async function loadTrack(d, name) {
     diag(d.id, `${name} · modo compatible`);
   }
   setProg(d.id, 100);
-
   redrawDeck(d);
   requestAnimationFrame(() => redrawDeck(d));
 
@@ -818,60 +901,63 @@ $$(".load-btn").forEach(btn =>
 $("#btn-refresh-crate")?.addEventListener("click", refreshLibrary);
 
 /* ============ transporte ============ */
-async function startDeck(d) {
-  const ready = d.buffer || (d.kind === "element" && d.srcEl);
-  if (!ready) {
+function startDeck(d) {
+  if (!d.buffer && !d.srcEl) {
     toast(`Deck ${d.id} vacío`);
     return;
   }
-  if (ctx.state !== "running") await ctx.resume();
+  if (ctx.state !== "running") ctx.resume();
   d.nodes.sinkEl.play().catch(() => {});
+  if (d.kind === "element" && d.srcEl) d.srcEl.playbackRate = 0.25;
 
-  if (d.kind === "element") {
-    d.srcEl.playbackRate = d.rate;
-    await d.srcEl.play().catch(() => toast("El navegador bloqueó la reproducción"));
-  } else {
-    if (d.startOffset >= d.buffer.duration - 0.02) d.startOffset = 0;
-    const src = ctx.createBufferSource();
-    src.buffer = d.buffer;
-    src.playbackRate.value = d.rate;
-    src.connect(d.nodes.input);
-    src.start(0, d.startOffset);
-    src.onended = () => {
-      if (d.source === src) d.playing = false;
-    };
-    d.source = src;
-    d.startedAt = ctx.currentTime;
-  }
+  cutSource(d);
+  d.scr.mode = "motor";
+  d.scr.brake = false;
+  d.scr.afterCue = false;
+  d.scr.wasPlaying = false;
+  if (Math.abs(d.scr.vel) < 0.4) d.scr.vel = d.rate * 0.35;
+  d.playMode = "spinning";
   d.playing = true;
-  const btn = $(`[data-action="play"][data-deck="${d.id}"]`);
-  if (btn) {
-    btn.textContent = "PAUSE";
-    btn.classList.add("armed");
-  }
+  setPlayBtn(d, true);
   $("#led-state")?.classList.add("on");
 }
 
 function stopDeck(d, silent) {
-  if (d.kind === "element" && d.srcEl) {
-    try { d.srcEl.pause(); } catch {}
-  } else if (d.source) {
-    d.startOffset = Math.min(pos(d), durationOf(d));
-    try { d.source.onended = null; } catch {}
-    try { d.source.stop(); } catch {}
-    d.source = null;
-  }
+  cutSource(d);
+  d.scr.mode = "idle";
+  d.scr.vel = 0;
+  d.playMode = "stopped";
   d.playing = false;
-  if (silent) return;
-  const btn = $(`[data-action="play"][data-deck="${d.id}"]`);
-  if (btn) {
-    btn.textContent = "PLAY";
-    btn.classList.remove("armed");
-  }
+  if (!silent) setPlayBtn(d, false);
+}
+
+function pauseDeck(d) {
+  if (d.playMode === "stopped" && d.scr.mode === "idle") return;
+  cutSource(d);
+  d.scr.wasPlaying = false;
+  d.scr.brake = true;
+  d.scr.mode = "coast";
+  d.playMode = "spinning";
+  d.playing = false;
+  setPlayBtn(d, false);
+}
+
+function cueDeck(d) {
+  if (!d.buffer && !d.srcEl) return;
+  cutSource(d);
+  d.scr.wasPlaying = false;
+  d.scr.brake = true;
+  d.scr.afterCue = true;
+  d.scr.mode = "coast";
+  d.playMode = "spinning";
+  d.playing = false;
+  setPlayBtn(d, false);
 }
 
 function toggleDeck(d) {
-  d.playing ? stopDeck(d) : startDeck(d);
+  const moving = d.playMode === "steady" || d.scr.mode === "motor";
+  if (moving) pauseDeck(d);
+  else startDeck(d);
 }
 
 function seekTo(d, t) {
@@ -882,18 +968,12 @@ function seekTo(d, t) {
     d.srcEl.currentTime = target;
   } else {
     d.startOffset = target;
-    if (d.playing) {
-      stopDeck(d, true);
-      startDeck(d);
+    if (d.playMode === "steady") {
+      cutSource(d);
+      enterSteady(d);
     }
   }
   drawHead(d);
-}
-
-function cueDeck(d) {
-  if (!d.buffer && !d.srcEl) return;
-  stopDeck(d);
-  seekTo(d, 0);
 }
 
 function jumpDeck(d, secs) {
@@ -914,7 +994,7 @@ $$(".pad").forEach(pad => {
       const other = pad.dataset.deck === "A" ? decks.B : decks.A;
       const a = durationOf(d());
       const b = durationOf(other);
-      if (!a || !b || !other.playing) {
+      if (!a || !b || other.playMode !== "steady") {
         toast("Necesitas el otro deck sonando");
         return;
       }
@@ -964,7 +1044,62 @@ $$("input[data-eq]").forEach(el =>
   })
 );
 
-/* ============ superficie de scratch ============ */
+/* ============ superficies de scratch ============ */
+function scratchStart(d, angle, isWave) {
+  if (!d.buffer && !d.srcEl) return;
+  const s = d.scr;
+  s.wasPlaying = d.playMode === "steady" || s.mode === "motor";
+  cutSource(d);
+  s.mode = "hand";
+  s.dragging = true;
+  s.wave = !!isWave;
+  s.brake = false;
+  s.afterCue = false;
+  s.vel = 0;
+  s.lastA = angle;
+  s.lastT = performance.now();
+  s.nextAt = 0;
+  d.playMode = "spinning";
+  d.playing = false;
+  setPlayBtn(d, false);
+}
+
+function scratchMove(d, angle) {
+  const s = d.scr;
+  if (!s.dragging) return;
+  const now = performance.now();
+  const dt = Math.max(0.008, (now - s.lastT) / 1000);
+  let delta = angle - s.lastA;
+  if (s.wave) {
+    delta = angle;
+  } else {
+    if (delta > Math.PI) delta -= Math.PI * 2;
+    if (delta < -Math.PI) delta += Math.PI * 2;
+  }
+  s.lastA = angle;
+  s.lastT = now;
+  s.vel = Math.max(-V_MAX, Math.min(V_MAX, delta / dt));
+  advance(d, (s.vel / SCRATCH_REF) * dt * 0.9);
+  pumpScratch(d);
+  drawHead(d);
+}
+
+function scratchEnd(d) {
+  const s = d.scr;
+  if (!s.dragging) return;
+  s.dragging = false;
+  s.wave = false;
+  s.brake = false;
+  if (s.wasPlaying) {
+    s.wasPlaying = false;
+    startDeck(d);
+    return;
+  }
+  s.mode = "coast";
+  d.playMode = "spinning";
+  d.playing = false;
+}
+
 function platterSurface(cv, deckId) {
   const d = () => decks[deckId];
   const angleAt = e => {
@@ -985,7 +1120,6 @@ function platterSurface(cv, deckId) {
 }
 $$(".platter").forEach(cv => platterSurface(cv, cv.dataset.deck));
 
-/* ============ superficie de onda ============ */
 function waveSurface(wrap, deckId) {
   const d = () => decks[deckId];
   const ratioAt = e => {
@@ -998,14 +1132,10 @@ function waveSurface(wrap, deckId) {
     if (!deck.buffer && !deck.srcEl) return;
     wrap.setPointerCapture(e.pointerId);
     const dur = durationOf(deck);
-    const r = ratioAt(e);
     scratchStart(deck, 0, true);
-    deck.scr.velocity = 0;
-    if (dur) {
-      const target = r * dur;
-      if (deck.kind === "element" && deck.srcEl) deck.srcEl.currentTime = target;
-      else deck.startOffset = Math.max(0, Math.min(target, dur - 0.02));
-    }
+    const target = ratioAt(e) * dur;
+    if (deck.kind === "element" && deck.srcEl) deck.srcEl.currentTime = target;
+    else deck.startOffset = Math.max(0, Math.min(target, dur - 0.02));
     lastX = e.clientX;
     drawHead(deck);
   });
@@ -1019,7 +1149,7 @@ function waveSurface(wrap, deckId) {
     const target = ratioAt(e) * dur;
     if (deck.kind === "element" && deck.srcEl) deck.srcEl.currentTime = target;
     else deck.startOffset = Math.max(0, Math.min(target, dur - 0.02));
-    deck.scr.velocity = dx * 24;
+    deck.scr.vel = dx * 26;
     pumpScratch(deck);
     drawHead(deck);
   });
@@ -1029,7 +1159,6 @@ function waveSurface(wrap, deckId) {
 }
 $$(".wave-wrap").forEach(w => waveSurface(w, w.dataset.deck));
 
-/* redibujo al cambiar tamaño */
 const ro = new ResizeObserver(entries => {
   for (const entry of entries) {
     const id = entry.target.dataset.deck;
@@ -1064,13 +1193,11 @@ const peaksHold = new Float32Array(BARS);
       const w = specCv.width;
       const h = specCv.height;
       specG.clearRect(0, 0, w, h);
-
       const grad = specG.createLinearGradient(0, h, 0, 0);
       grad.addColorStop(0, "#ff8a3d");
       grad.addColorStop(0.55, "#ffcc4d");
       grad.addColorStop(1, "#38d6ff");
       const barW = w / BARS;
-
       for (let i = 0; i < BARS; i++) {
         const idx = Math.floor(Math.pow(i / BARS, 1.75) * (specData.length * 0.72));
         const val = (specData[idx] / 255) * h;
