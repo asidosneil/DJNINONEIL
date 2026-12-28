@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
 <meta http-equiv="Cache-Control" content="no-store" />
-<title>Dj Nino Neil Pro 1.7 — Multitouch & MIDI</title>
-<link rel="stylesheet" href="/static/style.css?v=1.7.0" />
+<title>Dj Nino Neil Pro 1.8 — Multitouch & MIDI</title>
+<link rel="stylesheet" href="/static/style.css?v=1.8.0" />
 </head>
 <body>
 
@@ -13,7 +13,7 @@
 
 <header class="topbar">
   <div class="brand">DJ NINO NEIL <span>PRO</span></div>
-  <span class="pill">v1.7.0</span>
+  <span class="pill">v1.8.0</span>
   <span class="build" id="build">build —</span>
   <span class="chip online" id="chip-mode">MODO ONLINE</span>
   <span class="led" id="led-state"></span>
@@ -57,7 +57,9 @@
     </div>
     <canvas class="wave" id="wave-a" data-deck="A" width="640" height="104"></canvas>
     <div class="platter-wrap">
-      <canvas class="platter" id="platter-a" width="400" height="400" data-deck="A" data-midi-target="scratch_a"></canvas>
+      <div class="platter-face">
+        <canvas class="platter" id="platter-a" width="400" height="400" data-deck="A" data-midi-target="scratch_a"></canvas>
+      </div>
     </div>
     <div class="transport">
       <button class="pad" data-action="play" data-deck="A">PLAY</button>
@@ -139,7 +141,9 @@
     </div>
     <canvas class="wave" id="wave-b" data-deck="B" width="640" height="104"></canvas>
     <div class="platter-wrap">
-      <canvas class="platter" id="platter-b" width="400" height="400" data-deck="B" data-midi-target="scratch_b"></canvas>
+      <div class="platter-face">
+        <canvas class="platter" id="platter-b" width="400" height="400" data-deck="B" data-midi-target="scratch_b"></canvas>
+      </div>
     </div>
     <div class="transport">
       <button class="pad" data-action="play" data-deck="B">PLAY</button>
@@ -181,6 +185,6 @@
 </div>
 
 <div id="toasts"></div>
-<script type="module" src="/static/app.js?v=1.7.0"></script>
+<script type="module" src="/static/app.js?v=1.8.0"></script>
 </body>
 </html>
