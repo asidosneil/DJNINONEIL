@@ -54,6 +54,7 @@ body{
 .btn:hover{border-color:#3a4652}
 .btn.active{border-color:var(--a);color:var(--a);box-shadow:0 0 0 1px var(--a) inset}
 .btn.danger:hover{border-color:var(--rec);color:var(--rec)}
+#btn-test{border-color:#4a3a1e;color:#ffcc4d}
 input[type=text],select{
   font:inherit;font-size:12px;background:#0d1116;color:var(--txt);
   border:1px solid var(--line);border-radius:9px;padding:7px 9px;max-width:100%;
@@ -118,7 +119,6 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:4px;bor
 .clock-total{font-size:12px;font-weight:600;color:var(--muted);
   font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 
-/* la onda siempre muestra su línea base aunque el canvas esté vacío */
 .wave{
   display:block;width:100%;height:104px;border-radius:10px;
   border:1px solid var(--line);cursor:crosshair;touch-action:none;
@@ -129,7 +129,6 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:4px;bor
   background-repeat:no-repeat;
 }
 
-/* el vinilo es CSS: se ve aunque el canvas no dibuje */
 .platter-wrap{display:flex;justify-content:center;margin:10px 0}
 .platter-face{
   position:relative;width:186px;height:186px;border-radius:50%;
