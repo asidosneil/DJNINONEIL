@@ -1,11 +1,17 @@
-const BUILD = "1.8.0";
+const BUILD = "1.9.0";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 const decks = {};
 const reported = { A: "", B: "" };
 
-console.log("[Dj Nino Neil Pro] build cliente", BUILD);
+/* referencias fijas a los canvas: nunca se buscan por id en caliente */
+const cvs = {
+  A: { wave: document.getElementById("wave-a"), platter: document.getElementById("platter-a") },
+  B: { wave: document.getElementById("wave-b"), platter: document.getElementById("platter-b") },
+};
+
+console.log("[Dj Nino Neil Pro] build cliente", BUILD, "canvas:", !!cvs.A.wave, !!cvs.B.wave);
 
 fetch("/api/version")
   .then(r => r.json())
@@ -53,9 +59,9 @@ const V_MAX = Math.PI * 14;
 const STOP_EPS = 0.12;
 const STEADY_TOL = 0.03;
 
-/* ============ diagnóstico visible ============ */
+/* ============ diagnóstico ============ */
 function diag(deckId, text, isErr = false) {
-  const el = $(`#diag-${deckId}`);
+  const el = document.getElementById(`diag-${deckId}`);
   if (!el) return;
   if (el.textContent === text) return;
   el.textContent = text;
@@ -66,6 +72,16 @@ function report(d, text, err) {
   reported[d.id] = text;
   diag(d.id, text, true);
   if (err) console.error("[deck " + d.id + "]", text, err);
+}
+function ink(d) {
+  const cv = cvs[d.id]?.wave;
+  if (!cv) return -1;
+  const g = cv.getContext("2d");
+  if (!g) return -2;
+  const px = g.getImageData(0, 0, cv.width, cv.height).data;
+  let n = 0;
+  for (let i = 3; i < px.length; i += 4) if (px[i] > 8) n++;
+  return n;
 }
 
 /* ============ desbloqueo ============ */
@@ -246,14 +262,14 @@ function prepCanvas(cv) {
 }
 
 function paintWave(d) {
-  const cv = $(`#wave-${d.id}`);
+  const cv = cvs[d.id]?.wave;
   if (!cv) {
-    report(d, "no existe el canvas de onda");
+    report(d, "canvas de onda ausente");
     return;
   }
   const p = prepCanvas(cv);
   if (!p) {
-    report(d, "el canvas no entrega contexto 2d");
+    report(d, "canvas sin contexto 2d");
     return;
   }
   const { g, w, h } = p;
@@ -315,16 +331,16 @@ function paintWave(d) {
   }
 }
 
-/* ============ vinilo (solo aguja y aro) ============ */
+/* ============ vinilo ============ */
 function drawVinyl(d) {
-  const cv = $(`#platter-${d.id}`);
+  const cv = cvs[d.id]?.platter;
   if (!cv) {
-    report(d, "no existe el canvas del plato");
+    report(d, "canvas del plato ausente");
     return;
   }
   const g = cv.getContext("2d");
   if (!g) {
-    report(d, "el plato no entrega contexto 2d");
+    report(d, "plato sin contexto 2d");
     return;
   }
   const c = cv.width / 2;
@@ -364,13 +380,17 @@ function redraw(d) {
   try { drawVinyl(d); } catch (e) { report(d, "plato: " + e.message, e); }
 }
 
+/* ============ acceso desde consola ============ */
+window.__dj = { decks, cvs, paintWave, drawVinyl, redraw, ink };
+window.__ink = () => ({ A: ink(decks.A), B: ink(decks.B) });
+
 /* ============ reloj y repintado ============ */
 function tickClock() {
   for (const d of Object.values(decks)) {
     const dur = durationOf(d);
     const p = Math.min(pos(d), dur || 0);
-    const tEl = $(`#time-${d.id}`);
-    const dEl = $(`#dur-${d.id}`);
+    const tEl = document.getElementById(`time-${d.id}`);
+    const dEl = document.getElementById(`dur-${d.id}`);
     if (tEl) tEl.textContent = fmtTenths(p);
     if (dEl) dEl.textContent = fmt(dur);
   }
@@ -383,6 +403,25 @@ setInterval(() => {
     try { paintWave(d); } catch (e) { report(d, "onda: " + e.message, e); }
   }
 }, 60);
+
+/* ============ prueba manual ============ */
+$("#btn-test")?.addEventListener("click", () => {
+  for (const d of Object.values(decks)) {
+    const cv = cvs[d.id]?.wave;
+    if (!cv) { report(d, "canvas ausente en test", true); continue; }
+    const g = cv.getContext("2d");
+    if (!g) { report(d, "sin contexto en test", true); continue; }
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.fillStyle = "#ff8a3d";
+    for (let x = 0; x < cv.width; x++) {
+      const a = (Math.sin(x / 18) * 0.5 + 0.5) * (cv.height / 2 - 6);
+      g.fillRect(x, cv.height / 2 - a, 1, a * 2);
+    }
+    const n = ink(d);
+    diag(d.id, `TEST: ${n} px · ${cv.width}×${cv.height}`, n < 100);
+    console.log("TEST deck", d.id, "ink", n);
+  }
+});
 
 /* ============ posición ============ */
 function advance(d, delta) {
@@ -562,7 +601,7 @@ async function refreshDevices() {
   const ins = list.filter(d => d.kind === "audioinput");
 
   ["sink-a", "sink-b"].forEach(id => {
-    const sel = $("#" + id);
+    const sel = document.getElementById(id);
     if (!sel) return;
     const cur = sel.value;
     sel.innerHTML = '<option value="">Predeterminada</option>';
@@ -572,7 +611,7 @@ async function refreshDevices() {
     sel.value = cur;
   });
 
-  const inSel = $("#input-dev");
+  const inSel = document.getElementById("input-dev");
   if (inSel) {
     const curIn = inSel.value;
     inSel.innerHTML = '<option value="">Sin entrada</option>';
@@ -585,9 +624,9 @@ async function refreshDevices() {
 }
 
 function updateRoutingText() {
-  const now = $("#routing-now");
+  const now = document.getElementById("routing-now");
   if (!now) return;
-  const name = id => $("#" + id)?.selectedOptions[0]?.textContent || "Predeterminada";
+  const name = id => document.getElementById(id)?.selectedOptions[0]?.textContent || "Predeterminada";
   now.textContent = `${name("sink-a")} / ${name("sink-b")}`;
 }
 
@@ -615,7 +654,7 @@ async function setAux() {
     auxStream.getTracks().forEach(t => t.stop());
     auxStream = null;
   }
-  const id = $("#input-dev")?.value;
+  const id = document.getElementById("input-dev")?.value;
   if (!auxOn || !id) return;
   try {
     auxStream = await navigator.mediaDevices.getUserMedia({
@@ -696,7 +735,7 @@ $("#echo-time")?.addEventListener("input", e => {
 
 /* ============ progreso ============ */
 function setProg(id, pct) {
-  const box = $(`#prog-${id}`);
+  const box = document.getElementById(`prog-${id}`);
   if (!box) return;
   box.classList.add("show");
   if (box.firstElementChild) box.firstElementChild.style.width = `${pct}%`;
@@ -724,8 +763,8 @@ function resetDeck(d) {
   d.kind = "buffer";
   d.startOffset = 0;
   d.angle = 0;
-  const tEl = $(`#time-${d.id}`);
-  const dEl = $(`#dur-${d.id}`);
+  const tEl = document.getElementById(`time-${d.id}`);
+  const dEl = document.getElementById(`dur-${d.id}`);
   if (tEl) tEl.textContent = "0:00.0";
   if (dEl) dEl.textContent = "0:00";
   redraw(d);
@@ -735,13 +774,13 @@ function resetDeck(d) {
 async function ingest(d, name, ab) {
   try {
     resetDeck(d);
-    const title = $(`#title-${d.id}`);
+    const title = document.getElementById(`title-${d.id}`);
     if (title) title.textContent = name;
     reported[d.id] = "";
 
     d.peaks = peaksFromBytes(ab, 1600);
     redraw(d);
-    diag(d.id, `${name} · ${d.peaks.length} puntos`);
+    diag(d.id, `${name} · ${d.peaks.length} puntos · ${ink(d)} px`);
 
     if (ctx.state !== "running") {
       try { await ctx.resume(); } catch {}
@@ -797,7 +836,7 @@ async function ingest(d, name, ab) {
 /* ============ selección de archivo ============ */
 function uploadAndPlay(deckId, file) {
   const d = decks[deckId];
-  const title = $(`#title-${d.id}`);
+  const title = document.getElementById(`title-${d.id}`);
   if (title) title.textContent = file.name;
   diag(deckId, `Leyendo ${file.name}…`);
   setProg(deckId, 3);
@@ -805,7 +844,7 @@ function uploadAndPlay(deckId, file) {
   file.arrayBuffer().then(ab => {
     d.peaks = peaksFromBytes(ab, 1600);
     redraw(d);
-    diag(deckId, `Subiendo ${file.name}…`);
+    diag(deckId, `Subiendo ${file.name}… · ${ink(d)} px`);
 
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/tracks/upload");
@@ -854,7 +893,7 @@ $$(".file-input").forEach(inp =>
 
 /* ============ cargar desde biblioteca ============ */
 async function loadTrack(d, name) {
-  const title = $(`#title-${d.id}`);
+  const title = document.getElementById(`title-${d.id}`);
   if (title) title.textContent = name;
   diag(d.id, `Abriendo ${name}…`);
   setProg(d.id, 10);
@@ -890,7 +929,7 @@ async function refreshLibrary() {
     if (cur) sel.value = cur;
   });
 
-  const grid = $("#crate-grid");
+  const grid = document.getElementById("crate-grid");
   if (!grid) return;
   grid.innerHTML = "";
   if (!tracks.length) {
@@ -935,7 +974,7 @@ function startDeck(d) {
   d.playMode = "spinning";
   d.playing = true;
   setPlayBtn(d, true);
-  $("#led-state")?.classList.add("on");
+  document.getElementById("led-state")?.classList.add("on");
 }
 
 function stopDeck(d, silent) {
@@ -1191,14 +1230,14 @@ const timeData = new Uint8Array(analyser.fftSize);
     analyser.getByteTimeDomainData(timeData);
     let peak = 0;
     for (const v of timeData) peak = Math.max(peak, Math.abs(v - 128) / 128);
-    const el = $("#vu");
+    const el = document.getElementById("vu");
     if (el) el.style.width = `${Math.min(100, peak * 130)}%`;
   } catch {}
   requestAnimationFrame(vu);
 })();
 
 const specData = new Uint8Array(specAnalyser.frequencyBinCount);
-const specCv = $("#spectrum");
+const specCv = document.getElementById("spectrum");
 const specG = specCv?.getContext("2d");
 const BARS = 48;
 const peaksHold = new Float32Array(BARS);
@@ -1250,13 +1289,13 @@ $("#btn-record")?.addEventListener("click", () => {
     a.download = `sesion-${Date.now()}.webm`;
     a.click();
     recorder = null;
-    $("#btn-record")?.classList.remove("active");
-    $("#led-state")?.classList.remove("rec");
+    document.getElementById("btn-record")?.classList.remove("active");
+    document.getElementById("led-state")?.classList.remove("rec");
     toast("Sesión guardada");
   };
   recorder.start();
   $("#btn-record")?.classList.add("active");
-  $("#led-state")?.classList.add("rec");
+  document.getElementById("led-state")?.classList.add("rec");
   toast("Grabando sesión...");
 });
 
@@ -1265,14 +1304,14 @@ const MAPPABLE = $$("[data-midi-target]");
 
 async function refreshPresets() {
   const { presets } = await (await fetch("/api/presets")).json();
-  const sel = $("#preset-select");
+  const sel = document.getElementById("preset-select");
   if (!sel) return;
   sel.innerHTML = '<option value="">Cargar preset...</option>';
   presets.forEach(p => sel.append(new Option(p, p)));
 }
 
 $("#btn-save-preset")?.addEventListener("click", async () => {
-  const name = $("#preset-name")?.value.trim() || "default";
+  const name = document.getElementById("preset-name")?.value.trim() || "default";
   const map = {};
   MAPPABLE.forEach(el => {
     map[el.dataset.midiTarget] = el.type === "range" ? +el.value : true;
@@ -1301,7 +1340,7 @@ $("#preset-select")?.addEventListener("change", async e => {
 });
 
 $("#btn-del-preset")?.addEventListener("click", async () => {
-  const name = $("#preset-select")?.value;
+  const name = document.getElementById("preset-select")?.value;
   if (!name) {
     toast("Elige un preset");
     return;
@@ -1317,7 +1356,7 @@ let learnTarget = null;
 const midiMap = {};
 
 function setModeChip(label, isMixer) {
-  const chip = $("#chip-mode");
+  const chip = document.getElementById("chip-mode");
   if (!chip) return;
   chip.textContent = label;
   chip.classList.toggle("mixer", isMixer);
@@ -1389,7 +1428,7 @@ addEventListener("keydown", e => {
   if (k === "k") jumpDeck(decks.A, 10);
   if (k === "r") $("#btn-record")?.click();
   if (k === "arrowleft" || k === "arrowright") {
-    const cf = $("#crossfader");
+    const cf = document.getElementById("crossfader");
     if (!cf) return;
     cf.value = Math.min(1, Math.max(0, +cf.value + (k === "arrowleft" ? -0.03 : 0.03)));
     cf.dispatchEvent(new Event("input"));
@@ -1405,13 +1444,3 @@ initMidi();
 redraw(decks.A);
 redraw(decks.B);
 tickClock();
-
-setTimeout(() => {
-  for (const d of Object.values(decks)) {
-    const cv = $(`#wave-${d.id}`);
-    if (!cv) { report(d, "canvas de onda ausente"); continue; }
-    const g = cv.getContext("2d");
-    if (!g) { report(d, "canvas sin contexto 2d"); continue; }
-    diag(d.id, `canvas ${cv.width}×${cv.height} · listo`);
-  }
-}, 400);
