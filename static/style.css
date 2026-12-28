@@ -118,18 +118,40 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:4px;bor
 .clock-total{font-size:12px;font-weight:600;color:var(--muted);
   font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 
+/* la onda siempre muestra su línea base aunque el canvas esté vacío */
 .wave{
   display:block;width:100%;height:104px;border-radius:10px;
-  background:linear-gradient(180deg,#0d1216,#080b0e);
   border:1px solid var(--line);cursor:crosshair;touch-action:none;
+  background-color:#0a0f13;
+  background-image:linear-gradient(#1e2a35,#1e2a35);
+  background-size:100% 2px;
+  background-position:0 calc(50% + 7px);
+  background-repeat:no-repeat;
 }
 
+/* el vinilo es CSS: se ve aunque el canvas no dibuje */
 .platter-wrap{display:flex;justify-content:center;margin:10px 0}
+.platter-face{
+  position:relative;width:186px;height:186px;border-radius:50%;
+  background:
+    radial-gradient(circle at 50% 50%, #ff8a3d 0 22%, #b3551c 22% 24%, transparent 24%),
+    radial-gradient(circle at 50% 50%, #05070a 0 4%, transparent 4%),
+    repeating-radial-gradient(circle at 50% 50%, #1a2027 0 2px, #0b0f13 2px 5px);
+  box-shadow:0 0 0 6px #0b0f13, inset 0 0 26px #000;
+  border:1px solid var(--line);
+}
+.deck[data-deck=B] .platter-face{
+  background:
+    radial-gradient(circle at 50% 50%, #38d6ff 0 22%, #187a94 22% 24%, transparent 24%),
+    radial-gradient(circle at 50% 50%, #05070a 0 4%, transparent 4%),
+    repeating-radial-gradient(circle at 50% 50%, #1a2027 0 2px, #0b0f13 2px 5px);
+}
 .platter{
-  width:186px;height:186px;border-radius:50%;cursor:grab;touch-action:none;
-  box-shadow:0 0 0 6px #0b0f13,inset 0 0 26px #000;border:1px solid var(--line);
+  position:absolute;inset:0;width:100%;height:100%;border-radius:50%;
+  cursor:grab;touch-action:none;display:block;
 }
 .platter:active{cursor:grabbing}
+
 .transport{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
 .pad{
   font:inherit;font-size:12px;font-weight:800;letter-spacing:.06em;cursor:pointer;
@@ -201,6 +223,6 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:4px;bor
 @media(max-width:1020px){
   .console{grid-template-columns:1fr}
   .mixer{order:3}
-  .platter{width:150px;height:150px}
+  .platter-face{width:150px;height:150px}
   .controls-bar{width:100%;margin-left:0}
 }
