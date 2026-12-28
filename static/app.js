@@ -1,8 +1,9 @@
-const BUILD = "1.7.0";
+const BUILD = "1.8.0";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 const decks = {};
+const reported = { A: "", B: "" };
 
 console.log("[Dj Nino Neil Pro] build cliente", BUILD);
 
@@ -51,6 +52,21 @@ const BRAKE_FRICTION = 11;
 const V_MAX = Math.PI * 14;
 const STOP_EPS = 0.12;
 const STEADY_TOL = 0.03;
+
+/* ============ diagnóstico visible ============ */
+function diag(deckId, text, isErr = false) {
+  const el = $(`#diag-${deckId}`);
+  if (!el) return;
+  if (el.textContent === text) return;
+  el.textContent = text;
+  el.classList.toggle("err", isErr);
+}
+function report(d, text, err) {
+  if (reported[d.id] === text) return;
+  reported[d.id] = text;
+  diag(d.id, text, true);
+  if (err) console.error("[deck " + d.id + "]", text, err);
+}
 
 /* ============ desbloqueo ============ */
 function unlock() {
@@ -140,13 +156,6 @@ function toast(msg) {
   setTimeout(() => el.remove(), 3000);
 }
 
-function diag(deckId, text, isErr = false) {
-  const el = $(`#diag-${deckId}`);
-  if (!el) return;
-  el.textContent = text;
-  el.classList.toggle("err", isErr);
-}
-
 function setPlayBtn(d, on) {
   const btn = $(`[data-action="play"][data-deck="${d.id}"]`);
   if (!btn) return;
@@ -218,34 +227,42 @@ function peaksFromBuffer(buffer, n = 1600) {
   return out;
 }
 
-/* ============ dibujo ============ */
-function canvasCtx(cv) {
+/* ============ onda ============ */
+function prepCanvas(cv) {
   const rect = cv.getBoundingClientRect();
-  const cssW = Math.round(rect.width) || cv.width || 640;
-  const cssH = Math.round(rect.height) || cv.height || 104;
+  let w = Math.round(rect.width);
+  let h = Math.round(rect.height);
+  if (!w) w = cv.width || 640;
+  if (!h) h = cv.height || 104;
   const dpr = window.devicePixelRatio || 1;
-  const tw = Math.max(1, Math.round(cssW * dpr));
-  const th = Math.max(1, Math.round(cssH * dpr));
-  if (cv.width !== tw || cv.height !== th) {
-    cv.width = tw;
-    cv.height = th;
-  }
+  const tw = Math.max(1, Math.round(w * dpr));
+  const th = Math.max(1, Math.round(h * dpr));
+  if (cv.width !== tw) cv.width = tw;
+  if (cv.height !== th) cv.height = th;
   const g = cv.getContext("2d");
+  if (!g) return null;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { g, w: cssW, h: cssH };
+  return { g, w, h };
 }
 
 function paintWave(d) {
   const cv = $(`#wave-${d.id}`);
-  if (!cv) return;
-  const { g, w, h } = canvasCtx(cv);
+  if (!cv) {
+    report(d, "no existe el canvas de onda");
+    return;
+  }
+  const p = prepCanvas(cv);
+  if (!p) {
+    report(d, "el canvas no entrega contexto 2d");
+    return;
+  }
+  const { g, w, h } = p;
   g.clearRect(0, 0, w, h);
 
   const accent = d.id === "A" ? "#ff8a3d" : "#38d6ff";
   const dur = durationOf(d);
-
-  /* regla de segundos */
   const top = 14;
+
   if (dur) {
     let stepSec = 15;
     if (dur < 60) stepSec = 5;
@@ -267,12 +284,10 @@ function paintWave(d) {
   }
 
   if (!d.peaks || !d.peaks.length) {
-    g.fillStyle = "#243040";
-    g.fillRect(0, top + (h - top) / 2 - 1, w, 2);
     g.fillStyle = "#43525f";
     g.font = "600 10px Inter, sans-serif";
     g.textAlign = "center";
-    g.fillText("SIN ONDA — ELIGE UN ARCHIVO", w / 2, top + (h - top) / 2 + 16);
+    g.fillText("SIN ONDA — ELIGE UN ARCHIVO", w / 2, top + (h - top) / 2 + 18);
     return;
   }
 
@@ -282,8 +297,8 @@ function paintWave(d) {
   const played = dur ? Math.min(1, pos(d) / dur) : 0;
 
   for (let x = 0; x < w; x++) {
-    const p = d.peaks[Math.floor(x * step)] || 0;
-    const a = Math.max(1.5, p * amp);
+    const v = d.peaks[Math.floor(x * step)] || 0;
+    const a = Math.max(1.5, v * amp);
     const on = x / w <= played;
     g.fillStyle = on ? accent : "#3b4a55";
     g.globalAlpha = on ? 0.95 : 0.6;
@@ -300,64 +315,35 @@ function paintWave(d) {
   }
 }
 
-function redraw(d) {
-  paintWave(d);
-  drawVinyl(d);
-}
-
-/* ============ vinilo ============ */
+/* ============ vinilo (solo aguja y aro) ============ */
 function drawVinyl(d) {
   const cv = $(`#platter-${d.id}`);
-  if (!cv) return;
+  if (!cv) {
+    report(d, "no existe el canvas del plato");
+    return;
+  }
   const g = cv.getContext("2d");
+  if (!g) {
+    report(d, "el plato no entrega contexto 2d");
+    return;
+  }
   const c = cv.width / 2;
   const R = c * 0.94;
   g.clearRect(0, 0, cv.width, cv.height);
 
-  const grad = g.createRadialGradient(c, c, R * 0.15, c, c, R);
-  grad.addColorStop(0, "#242c35");
-  grad.addColorStop(1, "#0c1014");
-  g.fillStyle = grad;
-  g.beginPath();
-  g.arc(c, c, R, 0, Math.PI * 2);
-  g.fill();
-
-  g.strokeStyle = "#2f3944";
-  g.lineWidth = 1.4;
-  for (let r = R * 0.3; r < R * 0.97; r += 5) {
-    g.beginPath();
-    g.arc(c, c, r, 0, Math.PI * 2);
-    g.stroke();
-  }
-
   g.save();
   g.translate(c, c);
   g.rotate(d.angle);
-  const accent = d.id === "A" ? "#ff8a3d" : "#38d6ff";
-  g.fillStyle = accent;
-  g.beginPath();
-  g.arc(0, 0, R * 0.26, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = "#05070a";
-  g.beginPath();
-  g.arc(0, 0, R * 0.04, 0, Math.PI * 2);
-  g.fill();
   g.strokeStyle = "#05070a";
   g.lineWidth = 5;
   g.beginPath();
-  g.moveTo(0, -R * 0.28);
-  g.lineTo(0, -R * 0.9);
+  g.moveTo(0, -R * 0.3);
+  g.lineTo(0, -R * 0.88);
   g.stroke();
   g.restore();
 
-  if (!d.buffer && !d.srcEl) {
-    g.fillStyle = "rgba(255,255,255,.3)";
-    g.font = "bold 15px Inter, sans-serif";
-    g.textAlign = "center";
-    g.fillText("SIN TRACK", c, c + 4);
-  }
   if (Math.abs(d.scr.vel) > 0.2) {
-    g.strokeStyle = d.scr.vel < 0 ? "#ffcc4d" : accent;
+    g.strokeStyle = d.scr.vel < 0 ? "#ffcc4d" : d.id === "A" ? "#ff8a3d" : "#38d6ff";
     g.lineWidth = 4;
     g.setLineDash(d.scr.mode === "coast" ? [10, 8] : []);
     g.beginPath();
@@ -366,11 +352,16 @@ function drawVinyl(d) {
     g.setLineDash([]);
   }
   if (d.muted) {
-    g.fillStyle = "rgba(255,77,94,.26)";
+    g.fillStyle = "rgba(255,77,94,.28)";
     g.beginPath();
     g.arc(c, c, R, 0, Math.PI * 2);
     g.fill();
   }
+}
+
+function redraw(d) {
+  try { paintWave(d); } catch (e) { report(d, "onda: " + e.message, e); }
+  try { drawVinyl(d); } catch (e) { report(d, "plato: " + e.message, e); }
 }
 
 /* ============ reloj y repintado ============ */
@@ -386,15 +377,12 @@ function tickClock() {
 }
 setInterval(tickClock, 100);
 
-let paintTimer = 0;
-function startPaintLoop() {
-  if (paintTimer) return;
-  paintTimer = setInterval(() => {
-    if (document.hidden) return;
-    for (const d of Object.values(decks)) paintWave(d);
-  }, 60);
-}
-startPaintLoop();
+setInterval(() => {
+  if (document.hidden) return;
+  for (const d of Object.values(decks)) {
+    try { paintWave(d); } catch (e) { report(d, "onda: " + e.message, e); }
+  }
+}, 60);
 
 /* ============ posición ============ */
 function advance(d, delta) {
@@ -546,7 +534,7 @@ function render() {
     const dur = durationOf(d);
     if (d.playMode === "steady" && dur && pos(d) >= dur - 0.03) stopDeck(d, true);
     platterDrive(d, dt);
-    drawVinyl(d);
+    try { drawVinyl(d); } catch (e) { report(d, "plato: " + e.message, e); }
   }
 }
 
@@ -745,62 +733,65 @@ function resetDeck(d) {
 
 /* ============ ingesta ============ */
 async function ingest(d, name, ab) {
-  resetDeck(d);
-  const title = $(`#title-${d.id}`);
-  if (title) title.textContent = name;
-
-  /* onda inmediata desde bytes */
-  d.peaks = peaksFromBytes(ab, 1600);
-  redraw(d);
-
-  diag(d.id, `${name} · decodificando…`);
-
-  if (ctx.state !== "running") {
-    try { await ctx.resume(); } catch {}
-  }
-
-  let decoded = false;
   try {
-    d.buffer = await ctx.decodeAudioData(ab.slice(0));
-    d.kind = "buffer";
-    d.peaks = peaksFromBuffer(d.buffer, 1600);
-    decoded = true;
-  } catch (err) {
-    console.warn("decodeAudioData falló:", err?.name || err);
-  }
+    resetDeck(d);
+    const title = $(`#title-${d.id}`);
+    if (title) title.textContent = name;
+    reported[d.id] = "";
 
-  if (!decoded) {
-    try {
-      const blob = new Blob([ab]);
-      const url = URL.createObjectURL(blob);
-      const el = new Audio();
-      el.src = url;
-      el.preload = "auto";
-      await new Promise((ok, fail) => {
-        el.onloadedmetadata = ok;
-        el.onerror = () => fail(new Error("metadata"));
-        setTimeout(fail, 6000);
-      });
-      d.srcEl = el;
-      d.url = url;
-      d.kind = "element";
-      d.elNode = ctx.createMediaElementSource(el);
-      d.elNode.connect(d.nodes.input);
-    } catch {
-      diag(d.id, `${name} · solo onda, sin reproducción`, true);
+    d.peaks = peaksFromBytes(ab, 1600);
+    redraw(d);
+    diag(d.id, `${name} · ${d.peaks.length} puntos`);
+
+    if (ctx.state !== "running") {
+      try { await ctx.resume(); } catch {}
     }
-  }
 
-  d.startOffset = 0;
-  d.angle = 0;
-  if (d.kind === "buffer") {
-    diag(d.id, `${name} · ${fmt(d.buffer.duration)} · ${Math.round(d.buffer.sampleRate / 1000)} kHz`);
-  } else if (d.srcEl) {
-    diag(d.id, `${name} · modo compatible`);
+    let decoded = false;
+    try {
+      d.buffer = await ctx.decodeAudioData(ab.slice(0));
+      d.kind = "buffer";
+      d.peaks = peaksFromBuffer(d.buffer, 1600);
+      decoded = true;
+      redraw(d);
+    } catch (err) {
+      console.warn("decodeAudioData falló:", err?.name || err);
+    }
+
+    if (!decoded) {
+      try {
+        const blob = new Blob([ab]);
+        const url = URL.createObjectURL(blob);
+        const el = new Audio();
+        el.src = url;
+        el.preload = "auto";
+        await new Promise((ok, fail) => {
+          el.onloadedmetadata = ok;
+          el.onerror = () => fail(new Error("metadata"));
+          setTimeout(fail, 6000);
+        });
+        d.srcEl = el;
+        d.url = url;
+        d.kind = "element";
+        d.elNode = ctx.createMediaElementSource(el);
+        d.elNode.connect(d.nodes.input);
+      } catch (err) {
+        diag(d.id, `${name} · onda sí, audio no`, true);
+      }
+    }
+
+    d.startOffset = 0;
+    d.angle = 0;
+    if (d.kind === "buffer") {
+      diag(d.id, `${name} · ${fmt(d.buffer.duration)} · ${Math.round(d.buffer.sampleRate / 1000)} kHz`);
+    } else if (d.srcEl) {
+      diag(d.id, `${name} · modo compatible`);
+    }
+    redraw(d);
+    tickClock();
+  } catch (err) {
+    report(d, "ingesta: " + err.message, err);
   }
-  redraw(d);
-  requestAnimationFrame(() => redraw(d));
-  tickClock();
 }
 
 /* ============ selección de archivo ============ */
@@ -808,8 +799,8 @@ function uploadAndPlay(deckId, file) {
   const d = decks[deckId];
   const title = $(`#title-${d.id}`);
   if (title) title.textContent = file.name;
-  diag(deckId, `Preparando ${file.name}…`);
-  setProg(deckId, 2);
+  diag(deckId, `Leyendo ${file.name}…`);
+  setProg(deckId, 3);
 
   file.arrayBuffer().then(ab => {
     d.peaks = peaksFromBytes(ab, 1600);
@@ -839,7 +830,7 @@ function uploadAndPlay(deckId, file) {
       setProg(deckId, 100);
       await refreshLibrary();
       await ingest(d, file.name, ab);
-      toast(note ? `Deck ${deckId}: ${file.name} · ${note}` : `Deck ${deckId}: ${file.name}`);
+      toast(`Deck ${deckId}: ${file.name} · ${note}`);
     };
     xhr.onerror = () => {
       diag(deckId, "Error de red al subir", true);
@@ -848,6 +839,8 @@ function uploadAndPlay(deckId, file) {
     const fd = new FormData();
     fd.append("file", file);
     xhr.send(fd);
+  }).catch(err => {
+    report(d, "lectura local: " + err.message, err);
   });
 }
 
@@ -861,7 +854,6 @@ $$(".file-input").forEach(inp =>
 
 /* ============ cargar desde biblioteca ============ */
 async function loadTrack(d, name) {
-  resetDeck(d);
   const title = $(`#title-${d.id}`);
   if (title) title.textContent = name;
   diag(d.id, `Abriendo ${name}…`);
@@ -1187,7 +1179,7 @@ $$(".wave").forEach(cv => waveSurface(cv, cv.dataset.deck));
 const ro = new ResizeObserver(entries => {
   for (const entry of entries) {
     const id = entry.target.dataset.deck;
-    if (id && decks[id]) redraw(decks[id]);
+    if (id && decks[id]) paintWave(decks[id]);
   }
 });
 $$(".wave").forEach(cv => ro.observe(cv));
@@ -1413,3 +1405,13 @@ initMidi();
 redraw(decks.A);
 redraw(decks.B);
 tickClock();
+
+setTimeout(() => {
+  for (const d of Object.values(decks)) {
+    const cv = $(`#wave-${d.id}`);
+    if (!cv) { report(d, "canvas de onda ausente"); continue; }
+    const g = cv.getContext("2d");
+    if (!g) { report(d, "canvas sin contexto 2d"); continue; }
+    diag(d.id, `canvas ${cv.width}×${cv.height} · listo`);
+  }
+}, 400);
