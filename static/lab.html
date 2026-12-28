@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>LAB — diagnóstico de onda</title>
+<style>
+  :root{--bg:#0a0d11;--panel:#141a20;--line:#28323c;--txt:#e8eef4;--muted:#7b8794;
+        --ok:#3ddc84;--bad:#ff4d5e;--warn:#ffcc4d;--a:#ff8a3d}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);font:13px/1.5 Inter,system-ui,sans-serif;padding:18px}
+  h1{font-size:16px;letter-spacing:.14em;margin-bottom:4px}
+  h1 span{color:var(--a)}
+  p.sub{color:var(--muted);font-size:12px;margin-bottom:14px}
+  .bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+  select,button{font:inherit;font-size:12px;background:#0d1216;color:var(--txt);
+    border:1px solid var(--line);border-radius:9px;padding:8px 12px}
+  button{cursor:pointer;background:linear-gradient(180deg,#1c232b,#141a20);font-weight:700}
+  button:hover{border-color:#3d4955}
+  button.go{border-color:var(--a);color:var(--a)}
+  canvas{display:block;width:100%;height:104px;border:1px solid var(--line);
+    border-radius:10px;background:#080b0e;margin-bottom:12px}
+  #verdict{font-weight:800;letter-spacing:.1em;padding:10px 14px;border-radius:10px;
+    border:1px solid var(--line);margin-bottom:12px;background:#0d1216}
+  #verdict.ok{color:var(--ok);border-color:#1d5133}
+  #verdict.bad{color:var(--bad);border-color:#5a1d24}
+  #verdict.idle{color:var(--muted)}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  td{padding:6px 8px;border-bottom:1px solid #1a222a;vertical-align:top}
+  td.st{width:70px;font-weight:800}
+  .pass{color:var(--ok)}.fail{color:var(--bad)}.skip{color:var(--muted)}
+  .det{color:var(--muted);font-family:ui-monospace,monospace;font-size:11px;
+    word-break:break-all}
+  .env{font-family:ui-monospace,monospace;font-size:11px;color:var(--muted);
+    background:#0d1216;border:1px solid var(--line);border-radius:9px;padding:9px;
+    margin-bottom:12px;white-space:pre-wrap}
+  textarea{width:100%;height:150px;background:#0d1216;color:var(--txt);
+    border:1px solid var(--line);border-radius:9px;padding:10px;font-family:ui-monospace,monospace;
+    font-size:11px;margin-top:12px}
+</style>
+</head>
+<body>
+
+<h1>LAB <span>DIAGNÓSTICO DE ONDA</span></h1>
+<p class="sub">Pruebas aisladas. No toca la app principal ni guarda nada.</p>
+
+<div class="bar">
+  <select id="track"><option value="">cargando lista…</option></select>
+  <button id="run" class="go">Ejecutar pruebas</button>
+  <button id="copy">Copiar informe</button>
+  <button id="reload">Recargar lista</button>
+</div>
+
+<div id="env" class="env"></div>
+<div id="verdict" class="idle">SIN EJECUTAR</div>
+<canvas id="cv" width="640" height="104"></canvas>
+<table id="log"></table>
+<textarea id="out" readonly placeholder="El informe aparece aquí al ejecutar"></textarea>
+
+<script type="module">
+const $ = s => document.querySelector(s);
+const cv = $("#cv");
+const rows = [];
+let audioCtx = null;
+
+$("#env").textContent =
+  `ua: ${navigator.userAgent}\n` +
+  `dpr: ${window.devicePixelRatio}\n` +
+  `canvas attr: ${cv.width}x${cv.height}\n` +
+  `canvas css: ${cv.clientWidth}x${cv.clientHeight}\n` +
+  `secure: ${window.isSecureContext}`;
+
+function row(name) {
+  const tr = document.createElement("tr");
+  const st = document.createElement("td");
+  st.className = "st skip";
+  st.textContent = "···";
+  const nm = document.createElement("td");
+  nm.textContent = name;
+  const det = document.createElement("td");
+  det.className = "det";
+  tr.append(st, nm, det);
+  $("#log").append(tr);
+  return { st, det, name };
+}
+
+function mark(r, state, detail) {
+  r.st.textContent = state === "pass" ? "PASS" : state === "fail" ? "FAIL" : "SKIP";
+  r.st.className = "st " + state;
+  r.det.textContent = detail || "";
+  rows.push({ name: r.name, state, detail: detail || "" });
+}
+
+function countInk() {
+  const g = cv.getContext("2d");
+  const d = g.getImageData(0, 0, cv.width, cv.height).data;
+  let n = 0;
+  for (let i = 3; i < d.length; i += 4) if (d[i] > 8) n++;
+  return n;
+}
+
+function paint(peaks) {
+  const g = cv.getContext("2d");
+  const w = cv.width;
+  const h = cv.height;
+  g.clearRect(0, 0, w, h);
+  const mid = h / 2;
+  const step = peaks.length / w;
+  g.fillStyle = "#ff8a3d";
+  for (let x = 0; x < w; x++) {
+    const v = peaks[Math.floor(x * step)] || 0;
+    const a = Math.max(2, v * (h / 2 - 6));
+    g.fillRect(x, mid - a, 1, a * 2);
+  }
+}
+
+function peaksFromBytes(ab, n = 1600) {
+  const u8 = new Uint8Array(ab);
+  const out = new Float32Array(n);
+  const chunk = Math.max(1, Math.floor(u8.length / n));
+  for (let i = 0; i < n; i++) {
+    let sum = 0, c = 0;
+    const s = i * chunk, e = Math.min(s + chunk, u8.length);
+    for (let j = s; j < e; j += 5) { sum += Math.abs(u8[j] - 128); c++; }
+    out[i] = c ? sum / c / 128 : 0;
+  }
+  let max = 0;
+  for (const v of out) if (v > max) max = v;
+  if (max > 0) for (let i = 0; i < n; i++) out[i] /= max;
+  return out;
+}
+
+function peaksFromBuffer(buffer, n = 1600) {
+  const ch = buffer.getChannelData(0);
+  const step = Math.max(1, Math.floor(ch.length / n));
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let m = 0;
+    const e = Math.min((i + 1) * step, ch.length);
+    for (let j = i * step; j < e; j++) m = Math.max(m, Math.abs(ch[j]));
+    out[i] = m;
+  }
+  let max = 0;
+  for (const v of out) if (v > max) max = v;
+  if (max > 0) for (let i = 0; i < n; i++) out[i] /= max;
+  return out;
+}
+
+async function loadList() {
+  const sel = $("#track");
+  sel.innerHTML = "";
+  try {
+    const res = await fetch("/api/tracks");
+    const data = await res.json();
+    if (!data.tracks?.length) {
+      sel.innerHTML = '<option value="">sin tracks en el servidor</option>';
+      return;
+    }
+    data.tracks.forEach(t => sel.append(new Option(t.name, t.name)));
+  } catch (e) {
+    sel.innerHTML = '<option value="">error al listar</option>';
+  }
+}
+
+async function run() {
+  $("#log").innerHTML = "";
+  rows.length = 0;
+  $("#verdict").className = "idle";
+  $("#verdict").textContent = "EJECUTANDO…";
+  $("#out").value = "";
+
+  const name = $("#track").value;
+  const t0 = performance.now();
+  let bytes = null;
+  let peaksB = null;
+  let buffer = null;
+
+  const r1 = row("contexto de audio");
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    await audioCtx.resume();
+    mark(r1, "pass", audioCtx.state);
+  } catch (e) { mark(r1, "fail", e.message); }
+
+  const r2 = row("elemento canvas");
+  mark(r2, cv ? "pass" : "fail", cv ? "existe" : "ausente");
+
+  const r3 = row("contexto 2d");
+  let g = null;
+  try { g = cv.getContext("2d"); } catch (e) {}
+  g ? mark(r3, "pass", "ok") : mark(r3, "fail", "getContext devolvió null");
+
+  const r4 = row("medidas del canvas");
+  mark(r4, cv.clientWidth && cv.clientHeight ? "pass" : "fail",
+    `css ${cv.clientWidth}x${cv.clientHeight} · attr ${cv.width}x${cv.height}`);
+
+  const r5 = row("track seleccionada");
+  mark(r5, name ? "pass" : "fail", name || "ninguna");
+
+  if (name) {
+    const r6 = row("descarga");
+    let res = null;
+    try {
+      res = await fetch(`/tracks/${encodeURIComponent(name)}`);
+      mark(r6, res.ok ? "pass" : "fail", `HTTP ${res.status} · ${res.headers.get("content-type")}`);
+    } catch (e) { mark(r6, "fail", e.message); }
+
+    if (res?.ok) {
+      const r7 = row("bytes recibidos");
+      try {
+        bytes = await res.arrayBuffer();
+        mark(r7, bytes.byteLength > 0 ? "pass" : "fail", `${bytes.byteLength} bytes`);
+      } catch (e) { mark(r7, "fail", e.message); }
+    }
+  }
+
+  if (bytes) {
+    const r8 = row("picos desde bytes");
+    try {
+      peaksB = peaksFromBytes(bytes, 1600);
+      let max = 0;
+      for (const v of peaksB) if (v > max) max = v;
+      mark(r8, max > 0 ? "pass" : "fail", `${peaksB.length} puntos · máx ${max.toFixed(3)}`);
+    } catch (e) { mark(r8, "fail", e.message); }
+
+    if (peaksB) {
+      const r9 = row("dibujo de picos en canvas");
+      try {
+        paint(peaksB);
+        const ink = countInk();
+        mark(r9, ink > 200 ? "pass" : "fail", `${ink} píxeles pintados`);
+      } catch (e) { mark(r9, "fail", e.message); }
+    }
+
+    const r10 = row("decodificación");
+    try {
+      buffer = await audioCtx.decodeAudioData(bytes.slice(0));
+      mark(r10, "pass", `${buffer.duration.toFixed(2)} s · ${buffer.sampleRate} Hz`);
+    } catch (e) { mark(r10, "fail", `${e.name}: ${e.message}`); }
+
+    if (buffer) {
+      const r11 = row("picos desde audio");
+      try {
+        const pb = peaksFromBuffer(buffer, 1600);
+        paint(pb);
+        const ink = countInk();
+        mark(r11, ink > 200 ? "pass" : "fail", `${ink} píxeles pintados`);
+      } catch (e) { mark(r11, "fail", e.message); }
+    }
+  }
+
+  const fails = rows.filter(r => r.state === "fail");
+  const inkTest = rows.find(r => r.name.startsWith("dibujo de picos"));
+  const ok = !fails.length && inkTest?.state === "pass";
+  $("#verdict").className = ok ? "ok" : "bad";
+  $("#verdict").textContent = ok
+    ? `ONDA OK · ${Math.round(performance.now() - t0)} ms`
+    : `FALLO EN: ${fails[0]?.name || "dibujo"}`;
+
+  $("#out").value =
+    `build lab 1.8.1\n${$("#env").textContent}\ntrack: ${name || "—"}\n` +
+    rows.map(r => `${r.state.toUpperCase().padEnd(4)} ${r.name} — ${r.detail}`).join("\n") +
+    `\nveredicto: ${ok ? "OK" : "FALLO"}`;
+}
+
+$("#run").addEventListener("click", run);
+$("#reload").addEventListener("click", loadList);
+$("#copy").addEventListener("click", async () => {
+  const ta = $("#out");
+  if (!ta.value) return;
+  try {
+    await navigator.clipboard.writeText(ta.value);
+    $("#copy").textContent = "copiado";
+    setTimeout(() => ($("#copy").textContent = "Copiar informe"), 1200);
+  } catch {
+    ta.select();
+  }
+});
+
+loadList();
+</script>
+</body>
+</html>
