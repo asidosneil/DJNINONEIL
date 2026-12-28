@@ -1,5 +1,5 @@
 """
-Dj Nino Neil Pro — backend v1.7.0
+Dj Nino Neil Pro — backend v1.8.1
 """
 from __future__ import annotations
 
@@ -24,8 +24,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 APP_NAME = "Dj Nino Neil Pro"
-APP_VERSION = "1.8.0"
-BUILD = "2026-12-28.2"
+APP_VERSION = "1.8.1"
+BUILD = "2026-12-28.3"
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", BASE_DIR))
@@ -97,7 +97,6 @@ def _github_headers() -> dict:
 
 
 def _github_commit(path: Path) -> tuple[bool, str]:
-    """Sube el archivo al repo para que sobreviva a los redeploys."""
     if not GITHUB_TOKEN or not GITHUB_REPO:
         return False, "github no configurado"
     url = (
@@ -252,6 +251,11 @@ def _duration(path: Path) -> float | None:
 @app.get("/")
 def index():
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/lab")
+def lab():
+    return FileResponse(STATIC_DIR / "lab.html")
 
 
 @app.get("/health")
