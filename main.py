@@ -1,9 +1,10 @@
 """
-Dj Nino Neil Pro — backend v1.4.0
+Dj Nino Neil Pro — backend v1.7.0
 """
 from __future__ import annotations
 
 import array
+import base64
 import hashlib
 import json
 import math
@@ -11,8 +12,11 @@ import os
 import random
 import shutil
 import subprocess
+import urllib.error
+import urllib.request
 import wave as wavelib
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,8 +24,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 APP_NAME = "Dj Nino Neil Pro"
-APP_VERSION = "1.6.0"
-BUILD = "2026-12-27.3"
+APP_VERSION = "1.7.0"
+BUILD = "2026-12-28.1"
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", BASE_DIR))
@@ -35,6 +39,11 @@ for _d in (TRACKS_DIR, PRESETS_DIR, CACHE_DIR, STATIC_DIR):
 
 AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".opus"}
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "80"))
+
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+GITHUB_REPO = os.environ.get("GITHUB_REPO", "")
+GITHUB_BRANCH = os.environ.get("GITHUB_BRANCH", "main")
+GITHUB_PATH = os.environ.get("GITHUB_PATH", "tracks")
 
 app = FastAPI(title=f"{APP_NAME} {APP_VERSION}")
 app.add_middleware(
@@ -76,6 +85,55 @@ def _track_path(name: str) -> Path:
 def _preset_path(name: str) -> Path:
     safe = "".join(c for c in name if c.isalnum() or c in ("-", "_")) or "default"
     return PRESETS_DIR / f"{safe}.json"
+
+
+def _github_headers() -> dict:
+    return {
+        "Authorization": f"Bearer {GITHUB_TOKEN}",
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "dj-nino-neil",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+
+def _github_commit(path: Path) -> tuple[bool, str]:
+    """Sube el archivo al repo para que sobreviva a los redeploys."""
+    if not GITHUB_TOKEN or not GITHUB_REPO:
+        return False, "github no configurado"
+    url = (
+        f"https://api.github.com/repos/{GITHUB_REPO}/contents/"
+        f"{GITHUB_PATH}/{quote(path.name)}"
+    )
+    payload = {
+        "message": f"track: {path.name}",
+        "content": base64.b64encode(path.read_bytes()).decode("ascii"),
+        "branch": GITHUB_BRANCH,
+    }
+    try:
+        req = urllib.request.Request(url, headers=_github_headers())
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            payload["sha"] = json.loads(resp.read())["sha"]
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            return False, f"consulta {exc.code}"
+    except Exception as exc:
+        return False, f"consulta {type(exc).__name__}"
+
+    try:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            method="PUT",
+            headers={**_github_headers(), "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=40) as resp:
+            if resp.status in (200, 201):
+                return True, "commit ok"
+            return False, f"status {resp.status}"
+    except urllib.error.HTTPError as exc:
+        return False, f"commit {exc.code}"
+    except Exception as exc:
+        return False, f"commit {type(exc).__name__}"
 
 
 def _wav_peaks(path: Path, points: int) -> list[float]:
@@ -206,6 +264,15 @@ def version():
     return {"app": APP_NAME, "version": APP_VERSION, "build": BUILD}
 
 
+@app.get("/api/config")
+def config():
+    return {
+        "persist": bool(GITHUB_TOKEN and GITHUB_REPO),
+        "repo": GITHUB_REPO or None,
+        "max_upload_mb": MAX_UPLOAD_MB,
+    }
+
+
 @app.get("/api/tracks")
 def list_tracks():
     out = []
@@ -241,7 +308,15 @@ async def upload_track(file: UploadFile = File(...)):
     tmp.replace(dest)
     for old in CACHE_DIR.glob(f"{safe}.*.json"):
         old.unlink(missing_ok=True)
-    return {"status": "uploaded", "filename": safe, "size": size}
+
+    persisted, note = _github_commit(dest)
+    return {
+        "status": "uploaded",
+        "filename": safe,
+        "size": size,
+        "persisted": persisted,
+        "note": note,
+    }
 
 
 @app.delete("/api/tracks/{name}")
@@ -254,7 +329,7 @@ def delete_track(name: str):
 
 
 @app.get("/api/tracks/{name}/peaks")
-def track_peaks(name: str, points: int = Query(1400, ge=64, le=4000)):
+def track_peaks(name: str, points: int = Query(1600, ge=64, le=4000)):
     peaks, source = _peaks(_track_path(name), points)
     return {"peaks": peaks, "source": source}
 
