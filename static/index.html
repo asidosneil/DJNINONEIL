@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
 <meta http-equiv="Cache-Control" content="no-store" />
-<title>Dj Nino Neil Pro 1.6 — Multitouch & MIDI</title>
-<link rel="stylesheet" href="/static/style.css?v=1.6.0" />
+<title>Dj Nino Neil Pro 1.7 — Multitouch & MIDI</title>
+<link rel="stylesheet" href="/static/style.css?v=1.7.0" />
 </head>
 <body>
 
@@ -13,7 +13,7 @@
 
 <header class="topbar">
   <div class="brand">DJ NINO NEIL <span>PRO</span></div>
-  <span class="pill">v1.6.0</span>
+  <span class="pill">v1.7.0</span>
   <span class="build" id="build">build —</span>
   <span class="chip online" id="chip-mode">MODO ONLINE</span>
   <span class="led" id="led-state"></span>
@@ -48,17 +48,14 @@
     <div class="load-row">
       <select class="track-select" data-deck="A"></select>
       <button class="btn load-btn" data-deck="A">Cargar</button>
-      <label class="btn">Archivo<input type="file" accept="audio/*" class="file-input" data-deck="A" hidden /></label>
+      <label class="btn file-btn">Archivo<input type="file" accept="audio/*" class="file-input" data-deck="A" hidden /></label>
     </div>
     <div class="prog" id="prog-a"><i></i></div>
     <div class="clock">
       <span class="clock-now" id="time-a">0:00.0</span>
       <span class="clock-total" id="dur-a">0:00</span>
     </div>
-    <div class="wave-wrap" id="wrap-a" data-deck="A">
-      <canvas class="wave" id="wave-a" data-deck="A"></canvas>
-      <canvas class="wave-head" id="head-a" data-deck="A"></canvas>
-    </div>
+    <canvas class="wave" id="wave-a" data-deck="A" width="640" height="104"></canvas>
     <div class="platter-wrap">
       <canvas class="platter" id="platter-a" width="400" height="400" data-deck="A" data-midi-target="scratch_a"></canvas>
     </div>
@@ -133,17 +130,14 @@
     <div class="load-row">
       <select class="track-select" data-deck="B"></select>
       <button class="btn load-btn" data-deck="B">Cargar</button>
-      <label class="btn">Archivo<input type="file" accept="audio/*" class="file-input" data-deck="B" hidden /></label>
+      <label class="btn file-btn">Archivo<input type="file" accept="audio/*" class="file-input" data-deck="B" hidden /></label>
     </div>
     <div class="prog" id="prog-b"><i></i></div>
     <div class="clock">
       <span class="clock-now" id="time-b">0:00.0</span>
       <span class="clock-total" id="dur-b">0:00</span>
     </div>
-    <div class="wave-wrap" id="wrap-b" data-deck="B">
-      <canvas class="wave" id="wave-b" data-deck="B"></canvas>
-      <canvas class="wave-head" id="head-b" data-deck="B"></canvas>
-    </div>
+    <canvas class="wave" id="wave-b" data-deck="B" width="640" height="104"></canvas>
     <div class="platter-wrap">
       <canvas class="platter" id="platter-b" width="400" height="400" data-deck="B" data-midi-target="scratch_b"></canvas>
     </div>
@@ -187,6 +181,6 @@
 </div>
 
 <div id="toasts"></div>
-<script type="module" src="/static/app.js?v=1.6.0"></script>
+<script type="module" src="/static/app.js?v=1.7.0"></script>
 </body>
 </html>
