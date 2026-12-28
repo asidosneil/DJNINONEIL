@@ -1,10 +1,11 @@
-const BUILD = "1.6.0";
+const BUILD = "1.7.0";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 const decks = {};
 
 console.log("[Dj Nino Neil Pro] build cliente", BUILD);
+
 fetch("/api/version")
   .then(r => r.json())
   .then(v => {
@@ -128,10 +129,7 @@ const fmt = t => {
 const fmtTenths = t => {
   t = Math.max(0, t || 0);
   if (!isFinite(t)) t = 0;
-  const m = Math.floor(t / 60);
-  const s = Math.floor(t % 60);
-  const d10 = Math.floor((t * 10) % 10);
-  return `${m}:${String(s).padStart(2, "0")}.${d10}`;
+  return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}.${Math.floor((t * 10) % 10)}`;
 };
 
 function toast(msg) {
@@ -139,7 +137,7 @@ function toast(msg) {
   el.className = "toast";
   el.textContent = msg;
   $("#toasts").append(el);
-  setTimeout(() => el.remove(), 2800);
+  setTimeout(() => el.remove(), 3000);
 }
 
 function diag(deckId, text, isErr = false) {
@@ -199,10 +197,7 @@ function peaksFromBytes(ab, n = 1600) {
   if (max > 0) for (let i = 0; i < n; i++) out[i] /= max;
   const sm = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    const a = out[Math.max(0, i - 1)];
-    const b = out[i];
-    const c2 = out[Math.min(n - 1, i + 1)];
-    sm[i] = (a + b * 2 + c2) / 4;
+    sm[i] = (out[Math.max(0, i - 1)] + out[i] * 2 + out[Math.min(n - 1, i + 1)]) / 4;
   }
   return sm;
 }
@@ -223,107 +218,91 @@ function peaksFromBuffer(buffer, n = 1600) {
   return out;
 }
 
-/* ============ dibujo de onda ============ */
-function sizeCanvas(cv) {
+/* ============ dibujo ============ */
+function canvasCtx(cv) {
+  const rect = cv.getBoundingClientRect();
+  const cssW = Math.round(rect.width) || cv.width || 640;
+  const cssH = Math.round(rect.height) || cv.height || 104;
   const dpr = window.devicePixelRatio || 1;
-  const w = cv.clientWidth;
-  const h = cv.clientHeight;
-  if (!w || !h) return null;
-  const tw = Math.round(w * dpr);
-  const th = Math.round(h * dpr);
+  const tw = Math.max(1, Math.round(cssW * dpr));
+  const th = Math.max(1, Math.round(cssH * dpr));
   if (cv.width !== tw || cv.height !== th) {
     cv.width = tw;
     cv.height = th;
   }
   const g = cv.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { g, w, h };
+  return { g, w: cssW, h: cssH };
 }
 
-function drawRuler(g, w, h, dur) {
-  if (!dur) return;
-  let stepSec = 15;
-  if (dur < 60) stepSec = 5;
-  else if (dur > 600) stepSec = 60;
-  const top = 13;
-  g.strokeStyle = "#1f2a34";
-  g.lineWidth = 1;
-  g.beginPath();
-  g.moveTo(0, top + 0.5);
-  g.lineTo(w, top + 0.5);
-  g.stroke();
-  g.fillStyle = "#55636f";
-  g.font = "9px ui-monospace, monospace";
-  g.textAlign = "left";
-  for (let t = 0; t <= dur; t += stepSec) {
-    const x = (t / dur) * w;
-    g.fillStyle = "#2a3540";
-    g.fillRect(x, top - 4, 1, 4);
-    g.fillStyle = "#55636f";
-    g.fillText(fmt(t), Math.min(w - 24, x + 3), 10);
-  }
-}
-
-function drawWave(d) {
+function paintWave(d) {
   const cv = $(`#wave-${d.id}`);
   if (!cv) return;
-  const s = sizeCanvas(cv);
-  if (!s) return;
-  const { g, w, h } = s;
+  const { g, w, h } = canvasCtx(cv);
   g.clearRect(0, 0, w, h);
 
   const accent = d.id === "A" ? "#ff8a3d" : "#38d6ff";
   const dur = durationOf(d);
-  drawRuler(g, w, h, dur);
+
+  /* regla de segundos */
+  const top = 14;
+  if (dur) {
+    let stepSec = 15;
+    if (dur < 60) stepSec = 5;
+    else if (dur > 600) stepSec = 60;
+    g.strokeStyle = "#1f2a34";
+    g.beginPath();
+    g.moveTo(0, top + 0.5);
+    g.lineTo(w, top + 0.5);
+    g.stroke();
+    g.font = "9px ui-monospace, monospace";
+    g.textAlign = "left";
+    for (let t = 0; t <= dur; t += stepSec) {
+      const x = (t / dur) * w;
+      g.fillStyle = "#2a3540";
+      g.fillRect(x, top - 4, 1, 4);
+      g.fillStyle = "#55636f";
+      g.fillText(fmt(t), Math.min(w - 26, x + 3), 10);
+    }
+  }
 
   if (!d.peaks || !d.peaks.length) {
     g.fillStyle = "#243040";
-    g.fillRect(0, h / 2 - 1, w, 2);
+    g.fillRect(0, top + (h - top) / 2 - 1, w, 2);
+    g.fillStyle = "#43525f";
+    g.font = "600 10px Inter, sans-serif";
+    g.textAlign = "center";
+    g.fillText("SIN ONDA — ELIGE UN ARCHIVO", w / 2, top + (h - top) / 2 + 16);
     return;
   }
 
-  const top = 15;
   const mid = top + (h - top) / 2;
   const amp = (h - top) / 2 - 3;
   const step = d.peaks.length / w;
-  const played = dur ? pos(d) / dur : 0;
+  const played = dur ? Math.min(1, pos(d) / dur) : 0;
 
   for (let x = 0; x < w; x++) {
     const p = d.peaks[Math.floor(x * step)] || 0;
     const a = Math.max(1.5, p * amp);
     const on = x / w <= played;
-    g.fillStyle = on ? accent : "#35454f";
-    g.globalAlpha = on ? 0.95 : 0.55;
+    g.fillStyle = on ? accent : "#3b4a55";
+    g.globalAlpha = on ? 0.95 : 0.6;
     g.fillRect(x, mid - a, 1, a * 2);
   }
   g.globalAlpha = 1;
+
+  if (dur) {
+    const x = Math.round(played * w);
+    g.fillStyle = "rgba(255,255,255,.10)";
+    g.fillRect(0, top, x, h - top);
+    g.fillStyle = "#ffffff";
+    g.fillRect(x, top, 1.5, h - top);
+  }
 }
 
-function drawHead(d) {
-  const cv = $(`#head-${d.id}`);
-  if (!cv) return;
-  const s = sizeCanvas(cv);
-  if (!s) return;
-  const { g, w, h } = s;
-  g.clearRect(0, 0, w, h);
-  const dur = durationOf(d);
-  if (!dur) return;
-  const x = Math.round(Math.min(1, pos(d) / dur) * w);
-  g.fillStyle = "rgba(255,255,255,.09)";
-  g.fillRect(0, 0, x, h);
-  g.fillStyle = "#ffffff";
-  g.fillRect(x, 0, 1.5, h);
-  g.beginPath();
-  g.moveTo(x - 5, 0);
-  g.lineTo(x + 6, 0);
-  g.lineTo(x + 0.5, 7);
-  g.closePath();
-  g.fill();
-}
-
-function redrawDeck(d) {
-  drawWave(d);
-  drawHead(d);
+function redraw(d) {
+  paintWave(d);
+  drawVinyl(d);
 }
 
 /* ============ vinilo ============ */
@@ -394,7 +373,7 @@ function drawVinyl(d) {
   }
 }
 
-/* ============ reloj ============ */
+/* ============ reloj y repintado ============ */
 function tickClock() {
   for (const d of Object.values(decks)) {
     const dur = durationOf(d);
@@ -406,6 +385,16 @@ function tickClock() {
   }
 }
 setInterval(tickClock, 100);
+
+let paintTimer = 0;
+function startPaintLoop() {
+  if (paintTimer) return;
+  paintTimer = setInterval(() => {
+    if (document.hidden) return;
+    for (const d of Object.values(decks)) paintWave(d);
+  }, 60);
+}
+startPaintLoop();
 
 /* ============ posición ============ */
 function advance(d, delta) {
@@ -505,7 +494,6 @@ function enterSteady(d) {
 function platterDrive(d, dt) {
   const s = d.scr;
   if (!durationOf(d)) return;
-
   if (s.mode === "hand") {
     d.angle += s.vel * dt;
     return;
@@ -525,8 +513,7 @@ function platterDrive(d, dt) {
     return;
   }
   if (s.mode === "coast") {
-    const fr = s.brake ? BRAKE_FRICTION : FRICTION;
-    s.vel *= Math.exp(-fr * dt);
+    s.vel *= Math.exp(-(s.brake ? BRAKE_FRICTION : FRICTION) * dt);
     d.angle += s.vel * dt;
     if (Math.abs(s.vel) < STOP_EPS) {
       s.vel = 0;
@@ -550,7 +537,6 @@ function platterDrive(d, dt) {
   }
 }
 
-/* ============ bucle ============ */
 let lastT = performance.now();
 function render() {
   const now = performance.now();
@@ -560,7 +546,6 @@ function render() {
     const dur = durationOf(d);
     if (d.playMode === "steady" && dur && pos(d) >= dur - 0.03) stopDeck(d, true);
     platterDrive(d, dt);
-    drawHead(d);
     drawVinyl(d);
   }
 }
@@ -575,15 +560,6 @@ function frame() {
   if (looping) requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-
-setInterval(() => {
-  if (document.hidden) return;
-  looping = false;
-  requestAnimationFrame(() => {
-    looping = true;
-    frame();
-  });
-}, 2000);
 
 /* ============ dispositivos ============ */
 async function refreshDevices() {
@@ -730,13 +706,13 @@ $("#echo-time")?.addEventListener("input", e => {
   echoDelay.delayTime.value = +e.target.value;
 });
 
-/* ============ carga ============ */
+/* ============ progreso ============ */
 function setProg(id, pct) {
   const box = $(`#prog-${id}`);
   if (!box) return;
   box.classList.add("show");
   if (box.firstElementChild) box.firstElementChild.style.width = `${pct}%`;
-  if (pct >= 100) setTimeout(() => box.classList.remove("show"), 900);
+  if (pct >= 100) setTimeout(() => box.classList.remove("show"), 1000);
 }
 
 function resetDeck(d) {
@@ -764,46 +740,126 @@ function resetDeck(d) {
   const dEl = $(`#dur-${d.id}`);
   if (tEl) tEl.textContent = "0:00.0";
   if (dEl) dEl.textContent = "0:00";
-  redrawDeck(d);
+  redraw(d);
 }
 
-function uploadFile(deckId, file) {
-  diag(deckId, `Subiendo ${file.name}…`);
-  const xhr = new XMLHttpRequest();
-  xhr.open("POST", "/api/tracks/upload");
-  xhr.upload.onprogress = e => {
-    if (!e.lengthComputable) return;
-    const pct = (e.loaded / e.total) * 96;
-    setProg(deckId, pct);
-    diag(deckId, `Subiendo ${pct.toFixed(0)}%`);
-  };
-  xhr.onload = async () => {
-    if (xhr.status >= 300) {
-      diag(deckId, `Error ${xhr.status} al subir`, true);
-      toast(`Subida rechazada (${xhr.status})`);
-      return;
+/* ============ ingesta ============ */
+async function ingest(d, name, ab) {
+  resetDeck(d);
+  const title = $(`#title-${d.id}`);
+  if (title) title.textContent = name;
+
+  /* onda inmediata desde bytes */
+  d.peaks = peaksFromBytes(ab, 1600);
+  redraw(d);
+
+  diag(d.id, `${name} · decodificando…`);
+
+  if (ctx.state !== "running") {
+    try { await ctx.resume(); } catch {}
+  }
+
+  let decoded = false;
+  try {
+    d.buffer = await ctx.decodeAudioData(ab.slice(0));
+    d.kind = "buffer";
+    d.peaks = peaksFromBuffer(d.buffer, 1600);
+    decoded = true;
+  } catch (err) {
+    console.warn("decodeAudioData falló:", err?.name || err);
+  }
+
+  if (!decoded) {
+    try {
+      const blob = new Blob([ab]);
+      const url = URL.createObjectURL(blob);
+      const el = new Audio();
+      el.src = url;
+      el.preload = "auto";
+      await new Promise((ok, fail) => {
+        el.onloadedmetadata = ok;
+        el.onerror = () => fail(new Error("metadata"));
+        setTimeout(fail, 6000);
+      });
+      d.srcEl = el;
+      d.url = url;
+      d.kind = "element";
+      d.elNode = ctx.createMediaElementSource(el);
+      d.elNode.connect(d.nodes.input);
+    } catch {
+      diag(d.id, `${name} · solo onda, sin reproducción`, true);
     }
-    setProg(deckId, 100);
-    await refreshLibrary();
-    loadTrack(decks[deckId], file.name);
-  };
-  xhr.onerror = () => {
-    diag(deckId, "Error de red al subir", true);
-    toast("Error de red al subir");
-  };
-  const fd = new FormData();
-  fd.append("file", file);
-  xhr.send(fd);
+  }
+
+  d.startOffset = 0;
+  d.angle = 0;
+  if (d.kind === "buffer") {
+    diag(d.id, `${name} · ${fmt(d.buffer.duration)} · ${Math.round(d.buffer.sampleRate / 1000)} kHz`);
+  } else if (d.srcEl) {
+    diag(d.id, `${name} · modo compatible`);
+  }
+  redraw(d);
+  requestAnimationFrame(() => redraw(d));
+  tickClock();
+}
+
+/* ============ selección de archivo ============ */
+function uploadAndPlay(deckId, file) {
+  const d = decks[deckId];
+  const title = $(`#title-${d.id}`);
+  if (title) title.textContent = file.name;
+  diag(deckId, `Preparando ${file.name}…`);
+  setProg(deckId, 2);
+
+  file.arrayBuffer().then(ab => {
+    d.peaks = peaksFromBytes(ab, 1600);
+    redraw(d);
+    diag(deckId, `Subiendo ${file.name}…`);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/tracks/upload");
+    xhr.upload.onprogress = e => {
+      if (!e.lengthComputable) return;
+      const pct = 5 + (e.loaded / e.total) * 90;
+      setProg(deckId, pct);
+      diag(deckId, `Subiendo ${pct.toFixed(0)}%`);
+    };
+    xhr.onload = async () => {
+      if (xhr.status >= 300) {
+        setProg(deckId, 100);
+        diag(deckId, `Error ${xhr.status} al subir`, true);
+        toast(`Subida rechazada (${xhr.status})`);
+        return;
+      }
+      let note = "";
+      try {
+        const r = JSON.parse(xhr.responseText);
+        note = r.persisted ? "guardada en el repo" : "solo en servidor";
+      } catch {}
+      setProg(deckId, 100);
+      await refreshLibrary();
+      await ingest(d, file.name, ab);
+      toast(note ? `Deck ${deckId}: ${file.name} · ${note}` : `Deck ${deckId}: ${file.name}`);
+    };
+    xhr.onerror = () => {
+      diag(deckId, "Error de red al subir", true);
+      toast("Error de red al subir");
+    };
+    const fd = new FormData();
+    fd.append("file", file);
+    xhr.send(fd);
+  });
 }
 
 $$(".file-input").forEach(inp =>
   inp.addEventListener("change", () => {
     const f = inp.files?.[0];
-    if (f) uploadFile(inp.dataset.deck, f);
+    if (f) uploadAndPlay(inp.dataset.deck, f);
     inp.value = "";
   })
 );
 
+/* ============ cargar desde biblioteca ============ */
 async function loadTrack(d, name) {
   resetDeck(d);
   const title = $(`#title-${d.id}`);
@@ -824,65 +880,11 @@ async function loadTrack(d, name) {
     toast(`No se pudo leer la track (${res.status})`);
     return;
   }
-  setProg(d.id, 45);
-
+  setProg(d.id, 55);
   const ab = await res.arrayBuffer();
-
-  /* 1. onda inmediata desde los bytes: siempre existe */
-  d.peaks = peaksFromBytes(ab, 1600);
-  redrawDeck(d);
-  setProg(d.id, 70);
-
-  /* 2. intento de decodificación (refina la onda y habilita el motor) */
-  if (ctx.state !== "running") await ctx.resume();
-  let decoded = false;
-  try {
-    d.buffer = await ctx.decodeAudioData(ab.slice(0));
-    d.kind = "buffer";
-    d.peaks = peaksFromBuffer(d.buffer, 1600);
-    decoded = true;
-    redrawDeck(d);
-  } catch (err) {
-    console.warn("decodeAudioData falló:", err?.name || err);
-  }
-
-  /* 3. plan B: elemento de audio */
-  if (!decoded) {
-    try {
-      const blob = new Blob([ab]);
-      const url = URL.createObjectURL(blob);
-      const el = new Audio();
-      el.src = url;
-      el.preload = "auto";
-      await new Promise((ok, fail) => {
-        el.onloadedmetadata = ok;
-        el.onerror = () => fail(new Error("metadata"));
-        setTimeout(fail, 6000);
-      });
-      d.srcEl = el;
-      d.url = url;
-      d.kind = "element";
-      d.elNode = ctx.createMediaElementSource(el);
-      d.elNode.connect(d.nodes.input);
-    } catch {
-      diag(d.id, "Reproducción no disponible · onda sí visible", true);
-    }
-  }
-
-  d.startOffset = 0;
-  d.angle = 0;
-  if (d.kind === "buffer") {
-    diag(d.id, `${name} · ${fmt(d.buffer.duration)} · ${Math.round(d.buffer.sampleRate / 1000)} kHz`);
-  } else if (d.srcEl) {
-    diag(d.id, `${name} · modo compatible`);
-  }
+  setProg(d.id, 80);
+  await ingest(d, name, ab);
   setProg(d.id, 100);
-  redrawDeck(d);
-  requestAnimationFrame(() => redrawDeck(d));
-
-  const dEl = $(`#dur-${d.id}`);
-  if (dEl) dEl.textContent = fmt(durationOf(d));
-  toast(`Deck ${d.id}: ${name}`);
 }
 
 async function refreshLibrary() {
@@ -995,7 +997,7 @@ function seekTo(d, t) {
       enterSteady(d);
     }
   }
-  drawHead(d);
+  paintWave(d);
   tickClock();
 }
 
@@ -1103,7 +1105,6 @@ function scratchMove(d, angle) {
   s.vel = Math.max(-V_MAX, Math.min(V_MAX, delta / dt));
   advance(d, (s.vel / SCRATCH_REF) * dt * 0.9);
   pumpScratch(d);
-  drawHead(d);
 }
 
 function scratchEnd(d) {
@@ -1142,27 +1143,27 @@ function platterSurface(cv, deckId) {
 }
 $$(".platter").forEach(cv => platterSurface(cv, cv.dataset.deck));
 
-function waveSurface(wrap, deckId) {
+function waveSurface(cv, deckId) {
   const d = () => decks[deckId];
   const ratioAt = e => {
-    const r = wrap.getBoundingClientRect();
+    const r = cv.getBoundingClientRect();
     return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
   };
   let lastX = 0;
-  wrap.addEventListener("pointerdown", e => {
+  cv.addEventListener("pointerdown", e => {
     const deck = d();
     if (!deck.buffer && !deck.srcEl) return;
-    wrap.setPointerCapture(e.pointerId);
+    cv.setPointerCapture(e.pointerId);
     const dur = durationOf(deck);
     scratchStart(deck, 0, true);
     const target = ratioAt(e) * dur;
     if (deck.kind === "element" && deck.srcEl) deck.srcEl.currentTime = target;
     else deck.startOffset = Math.max(0, Math.min(target, dur - 0.02));
     lastX = e.clientX;
-    drawHead(deck);
+    paintWave(deck);
     tickClock();
   });
-  wrap.addEventListener("pointermove", e => {
+  cv.addEventListener("pointermove", e => {
     const deck = d();
     if (!deck.scr.dragging) return;
     const dur = durationOf(deck);
@@ -1174,22 +1175,22 @@ function waveSurface(wrap, deckId) {
     else deck.startOffset = Math.max(0, Math.min(target, dur - 0.02));
     deck.scr.vel = dx * 26;
     pumpScratch(deck);
-    drawHead(deck);
+    paintWave(deck);
     tickClock();
   });
   const end = () => scratchEnd(d());
-  wrap.addEventListener("pointerup", end);
-  wrap.addEventListener("pointercancel", end);
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", end);
 }
-$$(".wave-wrap").forEach(w => waveSurface(w, w.dataset.deck));
+$$(".wave").forEach(cv => waveSurface(cv, cv.dataset.deck));
 
 const ro = new ResizeObserver(entries => {
   for (const entry of entries) {
     const id = entry.target.dataset.deck;
-    if (id && decks[id]) redrawDeck(decks[id]);
+    if (id && decks[id]) redraw(decks[id]);
   }
 });
-$$(".wave-wrap").forEach(w => ro.observe(w));
+$$(".wave").forEach(cv => ro.observe(cv));
 
 /* ============ VU y espectro ============ */
 const timeData = new Uint8Array(analyser.fftSize);
@@ -1409,6 +1410,6 @@ refreshLibrary();
 refreshPresets();
 refreshDevices();
 initMidi();
-redrawDeck(decks.A);
-redrawDeck(decks.B);
+redraw(decks.A);
+redraw(decks.B);
 tickClock();
