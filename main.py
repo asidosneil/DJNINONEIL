@@ -24,8 +24,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 APP_NAME = "Dj Nino Neil Pro"
-APP_VERSION = "1.9.2"
-BUILD = "2026-12-28.6"
+APP_VERSION = "1.9.3"
+BUILD = "2026-12-28.7"
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", BASE_DIR))
